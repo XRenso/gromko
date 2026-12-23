@@ -61,6 +61,7 @@ pub fn run(start: bool, hidden: bool) -> Result<()> {
                     return Ok(()); // окно закроется само: его stdin оборвётся
                 }
                 Event::Menu(Item::Open) => {
+                    app.window_opened();
                     if let Err(e) = window.open(&app) {
                         app.report(format!("окно не открылось: {e:#}"));
                     }
@@ -78,6 +79,12 @@ pub fn run(start: bool, hidden: bool) -> Result<()> {
             window.update(&app);
         }
         app.tick();
+        if app.restart_if_updated() {
+            return Ok(());
+        }
+        if app.update_news() {
+            window.update(&app);
+        }
         tray.sync(&app);
         wait_for_messages();
     }

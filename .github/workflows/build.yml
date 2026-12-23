@@ -1,0 +1,43 @@
+# Каждая отправка: проверки. Тег вида v1.2.3: ещё и релиз, его видит кнопка «Обновить».
+name: Build
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup update stable --no-self-update
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: check
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup update stable --no-self-update
+      - name: Tag must match the version in Cargo.toml
+        run: |
+          $version = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).packages[0].version
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Cargo.toml: $version, tag: $env:GITHUB_REF_NAME" }
+      - run: cargo build --release --locked
+      - run: ./scripts/licenses.ps1 -Out licenses.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME target/release/gromko.exe licenses.txt `
+            --title "Gromko $($env:GITHUB_REF_NAME.TrimStart('v'))" --generate-notes --verify-tag

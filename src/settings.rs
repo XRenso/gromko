@@ -64,6 +64,12 @@ impl Settings {
         }
     }
 
+    /// Копия рядом, `gromko-backup.toml`.
+    pub fn backup() {
+        let path = Self::path();
+        let _ = fs::copy(&path, path.with_file_name("gromko-backup.toml"));
+    }
+
     fn parse(text: &str) -> Result<Self, toml::de::Error> {
         let mut settings: Self = toml::from_str(text)?;
         // Файл от прошлой версии или правленный руками: выбор, профиль и ручки должны сойтись.

@@ -9,6 +9,7 @@ use crate::{
     profiles::{MAX_NAME, MY_VOICE},
     protocol::{self, Calibration, Request, Snapshot},
     settings::Settings,
+    update::{self, Stage},
 };
 use eframe::egui::{self, Color32, FontFamily, FontId, RichText, Slider, ViewportCommand};
 use std::{
@@ -75,6 +76,7 @@ enum Page {
     Voice,
     Calibration,
     Settings,
+    Versions,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -211,6 +213,15 @@ impl Window {
             ui.set_height(28.0);
             if icon_button(ui, icon::SETTINGS, "Настройки").clicked() {
                 self.open(Page::Settings);
+            }
+            let newer = self.state.updates.newer().map(|r| r.version.clone());
+            if let Some(version) = newer {
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if ui.button(format!("Обновить до {version}")).clicked() {
+                        self.ask(Request::Install(version));
+                        self.open(Page::Versions);
+                    }
+                });
             }
         });
         self.mic_ui(ui);
@@ -687,12 +698,19 @@ impl Window {
             self.ask(Request::Autostart(autostart));
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-            if let Some(s) = &self.state.stats {
-                let text = format!("{:.0}% одного ядра · сбоев {}", s.load * 100.0, s.glitches);
-                ui.colored_label(MUTED, text);
-            }
             ui.horizontal(|ui| {
-                if ui.button("Обновить устройства").clicked() {
+                if ui.button(format!("Версия {}", update::CURRENT)).clicked() {
+                    self.ask(Request::CheckUpdates);
+                    self.open(Page::Versions);
+                }
+                if let Some(s) = &self.state.stats {
+                    let load = s.load * 100.0;
+                    let text = format!("{load:.0}% одного ядра · сбоев {}", s.glitches);
+                    ui.colored_label(MUTED, text);
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.button("Найти устройства").clicked() {
                     self.ask(Request::RescanDevices);
                 }
                 if self.settings.missing_standard().next().is_some()
@@ -706,6 +724,68 @@ impl Window {
                 "Крестик прячет окно в трей, микрофон продолжает работать.",
             );
         });
+    }
+
+    fn versions_ui(&mut self, ui: &mut egui::Ui) {
+        if header(ui, "Версии") {
+            self.open(Page::Settings);
+            return;
+        }
+        ui.add_space(4.0);
+        let updates = self.state.updates.clone();
+        let mut install = None;
+        // Полоска занимает место подсказки, список не прыгает.
+        match &updates.stage {
+            Stage::Loading(part) => {
+                ui.colored_label(MUTED, format!("Загружаю… {:.0}%", part * 100.0));
+                bar(ui, *part, SLIME);
+            }
+            Stage::Ready => _ = ui.colored_label(MUTED, "Перезапускаю…"),
+            Stage::Failed(reason) => _ = ui.colored_label(RED, reason),
+            Stage::Checking if updates.releases.is_empty() => {
+                ui.colored_label(MUTED, "Ищу версии…");
+            }
+            Stage::Idle if updates.releases.is_empty() => {
+                ui.colored_label(MUTED, "На GitHub пока нет версий.");
+            }
+            _ => {
+                let text = "Программа перезапустится, звук прервётся на пару секунд. \
+                            Настройки и профили останутся.";
+                ui.colored_label(MUTED, text);
+            }
+        }
+        ui.add_space(6.0);
+        if updates.releases.is_empty() {
+            if !updates.busy() && ui.button("Проверить ещё раз").clicked() {
+                self.ask(Request::CheckUpdates);
+            }
+            return;
+        }
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for release in &updates.releases {
+                card(ui, |ui| {
+                    row(ui, &release.version, |ui| {
+                        if release.version == update::CURRENT {
+                            ui.colored_label(MUTED, "Стоит сейчас");
+                        } else {
+                            let newer = release.is_newer();
+                            let (text, fill) = match newer {
+                                true => ("Обновить", LIGHT),
+                                false => ("Вернуть", CONTROL),
+                            };
+                            let button = ui.add_enabled(!updates.busy(), filled(text, fill));
+                            if button.clicked() {
+                                install = Some(release.version.clone());
+                            }
+                        }
+                        ui.colored_label(MUTED, human_date(&release.date));
+                    });
+                });
+            }
+        });
+        if let Some(version) = install {
+            self.ask(Request::Install(version));
+        }
     }
 }
 
@@ -735,6 +815,7 @@ impl eframe::App for Window {
                 Page::Voice => self.voice_ui(ui),
                 Page::Calibration => self.calibration_ui(ui),
                 Page::Settings => self.settings_ui(ui),
+                Page::Versions => self.versions_ui(ui),
             });
     }
 
@@ -1045,6 +1126,11 @@ fn paint_slime(painter: &egui::Painter, center: egui::Pos2, body: Color32, awake
     draw(squeeze(lips, height, width), BACK);
 }
 
+/// `2026-12-23` → `23.12.2026`.
+fn human_date(date: &str) -> String {
+    date.split('-').rev().collect::<Vec<_>>().join(".")
+}
+
 /// На светлом фоне текст тёмный.
 fn ink(fill: Color32) -> Color32 {
     if fill == LIGHT { BACK } else { TEXT }
@@ -1307,7 +1393,10 @@ mod tests {
                     events,
                     ..Default::default()
                 };
-                let mut output = self.ctx.run_ui(input, |ui| self.window.home_ui(ui));
+                let mut output = self.ctx.run_ui(input, |ui| match self.window.page {
+                    Page::Versions => self.window.versions_ui(ui),
+                    _ => self.window.home_ui(ui),
+                });
                 output.textures_delta.clear();
                 self.shapes = output.shapes;
             }
@@ -1390,6 +1479,24 @@ mod tests {
         hands.click("Настроить", Primary);
         assert!(hands.window.page == Page::Voice);
         assert_eq!(hands.window.settings.profile, "Дед");
+    }
+
+    #[test]
+    fn update_and_rollback_are_one_click_away() {
+        use crate::update::Release;
+        let mut hands = Hands::new();
+        assert!(hands.find("Обновить до 99.0.0").is_none());
+        hands.window.state.updates.releases = ["99.0.0", update::CURRENT, "0.0.1"]
+            .map(Release::sample)
+            .into();
+        hands.act(vec![]);
+        hands.click("Обновить до 99.0.0", egui::PointerButton::Primary);
+        assert!(hands.window.page == Page::Versions);
+        hands.act(vec![]);
+        for text in ["Обновить", "Стоит сейчас", "Вернуть", "23.12.2026"]
+        {
+            assert!(hands.find(text).is_some(), "нет «{text}»");
+        }
     }
 
     #[test]

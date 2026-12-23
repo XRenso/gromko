@@ -16,3 +16,4 @@ pub mod protocol;
 pub mod settings;
 pub mod tray;
 pub mod ui;
+pub mod update;

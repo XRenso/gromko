@@ -7,6 +7,7 @@ use crate::{
     engine::{Devices, Engine, EngineConfig},
     protocol::{Calibration, Request, Snapshot},
     settings::Settings,
+    update::{Stage, Updater},
 };
 use std::time::{Duration, Instant};
 
@@ -42,6 +43,7 @@ pub struct App {
     autostart: bool,
     monitor: bool,
     calibration: Option<Step>,
+    updater: Updater,
     error: Option<String>,
 }
 
@@ -66,6 +68,7 @@ impl App {
             autostart: autostart::enabled(),
             monitor: false,
             calibration: None,
+            updater: Updater::default(),
             error,
         };
         app.rescan();
@@ -112,6 +115,28 @@ impl App {
         } else if self.monitor && old.monitor != self.settings.monitor {
             self.set_monitor(true);
         }
+    }
+
+    /// Окно открыли: заодно узнаём, нет ли новой версии.
+    pub fn window_opened(&mut self) {
+        self.updater.check(false);
+    }
+
+    /// Пора показать окну, как идёт обновление.
+    pub fn update_news(&mut self) -> bool {
+        self.updater.news()
+    }
+
+    /// Переходит на версию, которую уже поставили. `true`: эта копия должна завершиться.
+    pub fn restart_if_updated(&mut self) -> bool {
+        if self.updater.state().stage != Stage::Ready {
+            return false;
+        }
+        self.save();
+        // Другая версия может не понять эти настройки и записать свои.
+        Settings::backup();
+        let flags: &[&str] = if self.sound_on { &["--start"] } else { &[] };
+        self.updater.restart(flags)
     }
 
     pub fn toggle_sound(&mut self) {
@@ -201,6 +226,8 @@ impl App {
                 self.autostart = autostart::enabled();
             }
             Request::Monitor(on) => self.set_monitor(on),
+            Request::CheckUpdates => self.updater.check(true),
+            Request::Install(version) => self.updater.install(&version),
             Request::Calibrate(false) => self.calibration = None,
             Request::Calibrate(true) => {
                 // Свой голос в наушниках сбивает и попадает в микрофон.
@@ -228,6 +255,7 @@ impl App {
                 Step::Speak(c) => Calibration::Speak(c.progress()),
                 Step::Over(result) => result.clone(),
             }),
+            updates: self.updater.state(),
             error: self.error.clone(),
         }
     }

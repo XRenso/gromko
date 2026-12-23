@@ -4,6 +4,7 @@
 use crate::{
     engine::{DeviceInfo, Stats},
     settings::Settings,
+    update::Updates,
 };
 /// Что сейчас происходит с автонастройкой.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -34,6 +35,10 @@ pub enum Request {
     Monitor(bool),
     /// Начать автонастройку или убрать её (вместе с результатом).
     Calibrate(bool),
+    /// Узнать список версий на GitHub.
+    CheckUpdates,
+    /// Поставить эту версию и перезапуститься.
+    Install(String),
 }
 
 /// Всё, что нужно окну для отрисовки.
@@ -54,6 +59,7 @@ pub struct Snapshot {
     pub stats: Option<Stats>,
     pub monitor: bool,
     pub calibration: Option<Calibration>,
+    pub updates: Updates,
     pub error: Option<String>,
 }
 

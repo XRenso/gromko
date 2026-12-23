@@ -2,6 +2,9 @@
 name = "gromko"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/XRenso/gromko"
+publish = false
 
 [dependencies]
 anyhow = "1.0.105"
@@ -15,7 +18,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1"
 toml = "1"
 tray-icon = { version = "0.27", default-features = false }
-windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia", "Win32_Security", "Win32_System_Com", "Win32_System_Threading"] }
+windows = { version = "0.62", features = ["Foundation", "Security_Cryptography_Core", "Storage_Streams", "Web_Http_Filters", "Web_Http_Headers", "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia", "Win32_Security", "Win32_System_Com", "Win32_System_Threading"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_Security"] }
 
 # Значок программы.
