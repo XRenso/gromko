@@ -4,8 +4,9 @@ use crate::{
     autostart, calibrate,
     capture::Capture,
     dsp::DspParams,
-    engine::{Devices, Engine, EngineConfig},
+    engine::{DeviceInfo, Devices, Engine, EngineConfig},
     lang::{self, tr},
+    log,
     protocol::{Calibration, Request, Snapshot},
     settings::Settings,
     update::{Stage, Updater},
@@ -31,6 +32,8 @@ pub struct App {
     settings: Settings,
     /// When to save the changed settings.
     save_at: Option<Instant>,
+    /// The settings file could not be read. Keep it before we write our own.
+    unreadable: bool,
     /// Number of the last edit from the window.
     seq: u64,
     /// Parameters that the audio thread already has.
@@ -54,9 +57,12 @@ pub struct App {
 
 impl App {
     pub fn new(start: bool) -> Self {
+        lang::set(None); // an error in the settings must already be in the right language
         let mut error = None;
         let settings = Settings::load().unwrap_or_else(|e| {
-            error = Some(format!("{e:#}"));
+            let text = format!("{e:#}");
+            log::write(&text);
+            error = Some(text);
             Settings::default()
         });
         lang::set(settings.language);
@@ -64,6 +70,7 @@ impl App {
             sent: settings.dsp,
             settings,
             save_at: None,
+            unreadable: error.is_some(),
             seq: 0,
             devices: Devices::default(),
             engine: None,
@@ -98,7 +105,9 @@ impl App {
         self.engine.is_some()
     }
 
+    /// Shows the error in the window and writes it to the log.
     pub fn report(&mut self, error: String) {
+        log::write(&error);
         self.error = Some(error);
     }
 
@@ -152,7 +161,7 @@ impl App {
         if self.sound_on {
             self.start();
         } else {
-            self.engine = None;
+            self.stop();
             self.error = None;
             self.monitor = false;
         }
@@ -188,7 +197,7 @@ impl App {
         };
         match result {
             Ok(()) => self.monitor = true,
-            Err(e) => self.error = Some(tr!("Cannot play your voice: {}", format!("{e:#}"))),
+            Err(e) => self.report(tr!("Cannot play your voice: {}", format!("{e:#}"))),
         }
     }
 
@@ -228,7 +237,7 @@ impl App {
             Request::RescanDevices => self.rescan(),
             Request::Autostart(on) => {
                 if let Err(e) = autostart::set(on) {
-                    self.error = Some(format!("{e:#}"));
+                    self.report(format!("{e:#}"));
                 }
                 self.autostart = autostart::enabled();
             }
@@ -271,8 +280,8 @@ impl App {
     /// Everything that happens by itself. Called at least once a second.
     pub fn tick(&mut self) {
         if let Some(reason) = self.engine.as_ref().and_then(Engine::failure) {
-            self.engine = None;
-            self.error = Some(tr!("The sound stopped: {}", reason));
+            self.stop();
+            self.report(tr!("The sound stopped: {}", reason));
             self.last_try = Some(Instant::now());
         }
         if self.sound_on
@@ -291,7 +300,7 @@ impl App {
         }
         if let Some(reason) = self.engine.as_ref().and_then(Engine::monitor_failure) {
             self.set_monitor(false);
-            self.error = Some(tr!("The headphones disconnected: {}", reason));
+            self.report(tr!("The headphones disconnected: {}", reason));
         }
         self.calibrate();
         if self.save_at.is_some_and(|t| Instant::now() >= t) {
@@ -329,17 +338,24 @@ impl App {
 
     /// Saves the settings if there is anything to save.
     pub fn save(&mut self) {
-        if self.save_at.take().is_some()
-            && let Err(e) = self.settings.save()
-        {
-            self.error = Some(format!("{e:#}"));
+        if self.save_at.take().is_none() {
+            return;
+        }
+        let kept = match self.unreadable {
+            true => Settings::set_aside(),
+            false => Ok(()),
+        };
+        self.unreadable &= kept.is_err();
+        if let Err(e) = kept.and_then(|()| self.settings.save()) {
+            self.report(format!("{e:#}"));
+            self.save_at = Some(Instant::now() + RETRY);
         }
     }
 
     fn rescan(&mut self) {
         match Devices::scan() {
             Ok(devices) => self.devices = devices,
-            Err(e) => self.error = Some(tr!("Cannot read the device list: {}", format!("{e:#}"))),
+            Err(e) => self.report(tr!("Cannot read the device list: {}", format!("{e:#}"))),
         }
     }
 
@@ -349,9 +365,21 @@ impl App {
         self.devices.output(chosen).map(|d| d.id.clone())
     }
 
+    pub fn stop(&mut self) {
+        if let Some(engine) = self.engine.take() {
+            let s = engine.stats();
+            log::write(&format!(
+                "Sound off: {} glitches, {:.0}% of a core, latency {:.0} ms",
+                s.glitches,
+                s.load * 100.0,
+                s.latency_ms.unwrap_or_default()
+            ));
+        }
+    }
+
     fn start(&mut self) {
         self.last_try = Some(Instant::now());
-        self.engine = None; // release the devices first
+        self.stop(); // release the devices first
         let s = &self.settings;
         let input = s
             .input
@@ -374,12 +402,23 @@ impl App {
             Ok(engine) => {
                 self.engine = Some(engine);
                 self.sent = self.settings.dsp;
+                let name = |devices: &[DeviceInfo], id: &Option<String>| {
+                    let device = devices.iter().find(|d| Some(&d.id) == id.as_ref());
+                    device.map_or("nothing".to_owned(), |d| d.name.clone())
+                };
+                log::write(&format!(
+                    "Sound on: from {} to {}, {:?} denoiser, {} ms reserve",
+                    name(&self.devices.inputs, &self.input),
+                    name(&self.devices.outputs, &self.used_output),
+                    self.settings.dsp.denoise.model,
+                    self.settings.buffer_ms
+                ));
                 self.error = None;
                 if self.monitor {
                     self.set_monitor(true);
                 }
             }
-            Err(e) => self.error = Some(format!("{e:#}")),
+            Err(e) => self.report(format!("{e:#}")),
         }
     }
 }

@@ -4,9 +4,13 @@ The release page takes its text from here: the section must have the same number
 
 ## 0.1.3
 
+- Voice profiles survive a damaged settings file: it is kept as `gromko-broken.toml`.
+- Errors and crashes are written to `gromko.log`. Settings → Log opens it. There is no voice in it, and it is sent nowhere.
 - "Choose automatically" in the output list now also forgets an output that is no longer connected.
 
-**По-русски:** «Выбирать автоматически» в списке выходов теперь стирает и выход, которого больше нет.
+**По-русски:** профили не пропадут, если файл настроек повредится: он останется рядом как `gromko-broken.toml`.
+Ошибки и падения пишутся в `gromko.log`, его открывает кнопка «Лог» в настройках. Голоса там нет, и программа его
+никуда не отправляет. «Выбирать автоматически» в списке выходов стирает и выход, которого больше нет.
 
 ## 0.1.2
 

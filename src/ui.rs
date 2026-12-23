@@ -8,6 +8,7 @@ use crate::{
     dsp::{DenoiseModel, Effects},
     engine::DeviceInfo,
     lang::{self, Lang, tr},
+    log,
     profiles::{self, MAX_NAME, MY_VOICE},
     protocol::{self, Calibration, Request, Snapshot},
     settings::Settings,
@@ -815,6 +816,13 @@ impl Window {
                 if ui.button(tr!("Find devices")).clicked() {
                     self.ask(Request::RescanDevices);
                 }
+                let log = ui.button(tr!("Log"));
+                if log.clicked() {
+                    self.launch("notepad", &log::path().to_string_lossy());
+                }
+                let what =
+                    "Errors and device names, no voice. Send it to the author if something breaks.";
+                explain(ui, &log, lang::translate(what));
                 if self.settings.missing_standard().next().is_some()
                     && ui.button(tr!("Restore profiles")).clicked()
                 {

@@ -7,7 +7,7 @@ use crate::{
     app::App,
     autostart, icon,
     lang::{self, Lang, tr},
-    profiles,
+    log, profiles,
     protocol::{self, Request, Snapshot},
 };
 use anyhow::{Context, Result};
@@ -41,6 +41,11 @@ pub fn run(start: bool, hidden: bool) -> Result<()> {
     if !claim_single_instance(events.clone())? {
         return Ok(());
     }
+    log::write(&format!(
+        "Gromko {} started, {}",
+        crate::update::CURRENT,
+        log::system()
+    ));
     let moved = autostart::migrate();
     let mut app = App::new(start);
     if let Err(e) = moved {
@@ -60,6 +65,8 @@ pub fn run(start: bool, hidden: bool) -> Result<()> {
             match event {
                 Event::Menu(Item::Quit) => {
                     app.save();
+                    app.stop();
+                    log::write("Quit");
                     return Ok(()); // the window closes itself when its stdin ends
                 }
                 Event::Menu(Item::Open) => {
@@ -185,8 +192,8 @@ impl Window {
             return false;
         };
         let sent = protocol::send(stdin, snapshot).is_ok();
-        if !sent {
-            self.process = None;
+        if !sent && let Some((child, _)) = self.process.take() {
+            note_exit(child);
         }
         sent
     }
@@ -194,8 +201,23 @@ impl Window {
     fn closed(&mut self, pid: u32) -> bool {
         // While this message was on its way, a new window may have opened.
         let old = self.process.take_if(|(child, _)| child.id() == pid);
-        old.is_some() || self.process.is_none()
+        let closed = old.is_some() || self.process.is_none();
+        if let Some((child, _)) = old {
+            note_exit(child);
+        }
+        closed
     }
+}
+
+/// A failure inside the graphics driver ends the window without a message, only with a code.
+fn note_exit(mut child: Child) {
+    std::thread::spawn(move || {
+        if let Ok(status) = child.wait()
+            && !status.success()
+        {
+            log::write(&format!("The window closed with an error: {status}"));
+        }
+    });
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

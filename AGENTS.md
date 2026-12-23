@@ -35,6 +35,9 @@ The first release build takes 5-6 minutes. Run it in the background.
 - **Borders:** `dsp` knows nothing about devices. `engine` knows nothing about the window. `ui` changes the
   sound only through `protocol`.
 - **Settings:** an old `gromko.toml` must still open. A new field needs a default value.
+- **Settings file:** only `Settings::save` writes it, through a new file and a rename. A file that cannot be read
+  is kept as `gromko-broken.toml`.
+- **Log:** never write to it from the audio thread. No voice in it, and it is sent nowhere.
 - **Updates:** the release file is called `gromko.exe`. Old versions look for exactly this name and this
   repository. Every version must understand `--after`, or going back to it will not restart the program.
 - **Cable:** VB-CABLE must never be chosen as the microphone. The sound would loop into itself.

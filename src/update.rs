@@ -3,7 +3,7 @@
 //! A running file cannot be overwritten, but it can be renamed. So the previous version stays
 //! nearby as `gromko-old.exe`, and the new one takes its name.
 
-use crate::{lang::tr, net};
+use crate::{lang::tr, log, net};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -138,6 +138,7 @@ impl Updater {
             self.work(move |shared| {
                 let bytes = download(&release, |part| lock(shared).stage = Stage::Loading(part))?;
                 replace(&std::env::current_exe()?, &bytes)?;
+                log::write(&format!("Version {} is installed", release.version));
                 lock(shared).stage = Stage::Ready;
                 Ok(())
             });
@@ -157,7 +158,9 @@ impl Updater {
         let shared = self.shared.clone();
         std::thread::spawn(move || {
             if let Err(e) = job(&shared) {
-                lock(&shared).stage = Stage::Failed(format!("{e:#}"));
+                let text = format!("{e:#}");
+                log::write(&format!("Update: {text}"));
+                lock(&shared).stage = Stage::Failed(text);
             }
         });
     }
@@ -182,7 +185,9 @@ impl Updater {
         match start() {
             Ok(()) => true,
             Err(e) => {
-                lock(&self.shared).stage = Stage::Failed(format!("{e:#}"));
+                let text = format!("{e:#}");
+                log::write(&format!("Update: {text}"));
+                lock(&self.shared).stage = Stage::Failed(text);
                 false
             }
         }

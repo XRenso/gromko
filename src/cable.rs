@@ -2,7 +2,7 @@
 //!
 //! The installer stays visible on purpose: VB-CABLE is donationware, and people must see whose it is.
 
-use crate::{lang::tr, net};
+use crate::{lang::tr, log, net};
 use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path, process::Command};
 use windows::{
@@ -40,7 +40,11 @@ pub fn install(show: impl Fn(Stage)) {
     show(Stage::Loading(0.0));
     show(match download_and_run(&show) {
         Ok(()) => Stage::Done,
-        Err(e) => Stage::Failed(format!("{e:#}")),
+        Err(e) => {
+            let text = format!("{e:#}");
+            log::write(&format!("VB-CABLE: {text}"));
+            Stage::Failed(text)
+        }
     });
 }
 

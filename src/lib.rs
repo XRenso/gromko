@@ -13,6 +13,7 @@ pub mod engine;
 mod fast_output;
 mod icon;
 pub mod lang;
+pub mod log;
 mod net;
 pub mod profiles;
 pub mod protocol;

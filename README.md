@@ -51,7 +51,9 @@ You need [Rust](https://rustup.rs) and the Visual C++ build tools.
     cargo run --release
 
 The close button hides the window in the tray, Quit is in the tray menu. `--start` turns the sound on at
-once, `--tray` starts without a window. The settings are in `gromko.toml` next to the program.
+once, `--tray` starts without a window. The settings are in `gromko.toml` next to the program,
+errors and crashes are in `gromko.log`. The log has device names and folders but no voice, and the program sends it
+nowhere.
 
 ## How it works
 
@@ -72,6 +74,7 @@ Microphone → auto volume → denoiser → profile effects → VB-CABLE → Dis
 | `src/update.rs`, `src/net.rs` | versions from GitHub: download, install, go back |
 | `src/autostart.rs` | start with Windows |
 | `src/lang.rs`, `lang/ru.txt` | languages |
+| `src/log.rs` | the log of errors and crashes |
 | `src/icon.rs`, `build.rs` | the slime: tray, window and file icon |
 
 - **New text in the window:** write English inside `tr!`. Add the Russian line to `lang/ru.txt` if you can.

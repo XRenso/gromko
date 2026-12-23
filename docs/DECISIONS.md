@@ -161,3 +161,10 @@ and the settings have a button to switch. English text lives in the code inside 
 a developer without Russian just writes English, and nothing breaks.
 Standard profiles are stored under English names and shown in the current language. Russian names from older
 settings are recognized.
+
+## D-20. A log next to the program
+On another computer there was nothing to look at: the release has no console, and a crash left no trace.
+Now `gromko.log` keeps starts, sound restarts with glitches and latency, errors and crashes. The window runs the
+graphics driver, so the main process also writes down the code with which the window closed.
+A repeated error is written once. After 1 MB the file becomes `gromko-old.log`.
+The program does not send reports by itself: that would need consent and a server, and a person can send the file.
