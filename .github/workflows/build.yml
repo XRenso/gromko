@@ -56,8 +56,9 @@ jobs:
           restore-keys: ${{ runner.os }}-
       - run: cargo fmt --check
       - run: cargo clippy --release --all-targets --locked -- -D warnings
-      # The same profile as the release: the libraries are built once.
-      - run: cargo test --release --locked
+      # The same profile as the release: the libraries are built once. The examples have no tests, and
+      # linking each of them with full optimization takes minutes. Clippy above still checks their code.
+      - run: cargo test --release --locked --lib --bins
       - run: cargo build --release --locked
       - name: Publish
         if: github.ref_type == 'tag'
