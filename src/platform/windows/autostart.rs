@@ -1,6 +1,6 @@
 //! Start with Windows: a line in the user's registry, no administrator rights needed.
 
-use crate::lang::tr;
+use crate::{lang::tr, update};
 use anyhow::{Context, Result};
 use std::ptr::null_mut;
 use windows_sys::Win32::{
@@ -24,7 +24,7 @@ pub fn enabled() -> bool {
 
 pub fn set(on: bool) -> Result<()> {
     if on {
-        let exe = std::env::current_exe()?;
+        let exe = update::exe()?;
         write(RUN, NAME, &command(&exe.to_string_lossy()))?;
         delete(APPROVED, NAME)
     } else {

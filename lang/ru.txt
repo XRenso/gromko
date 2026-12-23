@@ -126,6 +126,7 @@ Strong removes the keyboard and the mouse. Light saves the processor and is 20 m
 Steady volume = Ровная громкость
 Makes a quiet microphone louder by itself. Better leave it on. = Сама делает тихий микрофон громче. Лучше не выключать.
 Start with Windows = Запускать с Windows
+Start with the computer = Запускать вместе с компьютером
 Straight to the tray and with sound. = Сразу в трей и со звуком.
 Click guard = Против щелчков
 If you hear clicks in a game, add more. Less means lower latency. = Если в игре слышны щелчки, прибавь. Меньше: ниже задержка.
@@ -187,6 +188,7 @@ the sound is busy, try again = звук занят, попробуй ещё ра
 bad device id: {} = неверный идентификатор устройства: {}
 device not found = устройство не найдено
 the output does not respond = выход не отвечает
+PipeWire does not answer = PipeWire не отвечает
 The window did not open: {} = Окно не открылось: {}
 mistake in {} = ошибка в {}
 cannot read {} = не читается {}

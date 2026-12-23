@@ -4,8 +4,8 @@
 use crate::{
     capture::Pair,
     dsp::{Chain, DspParams, FRAME, Resampler, SAMPLE_RATE},
-    fast_output::FastOutput,
     lang::tr,
+    platform::{self, FastOutput},
 };
 use anyhow::{Context, Result, anyhow};
 use cpal::{
@@ -28,12 +28,17 @@ pub struct DeviceInfo {
     pub name: String,
 }
 
+/// The id of the microphone that the program makes itself.
+pub const OWN_MIC: &str = "own";
+
 #[derive(Default)]
 pub struct Devices {
     pub inputs: Vec<DeviceInfo>,
     pub outputs: Vec<DeviceInfo>,
-    default_input: Option<String>,
-    default_output: Option<String>,
+    pub default_input: Option<String>,
+    pub default_output: Option<String>,
+    /// The microphone that the program makes itself, where the system allows it. No cable needed.
+    pub own_mic: Option<DeviceInfo>,
 }
 
 /// Software devices: neither a microphone nor a person hears the sound in them.
@@ -49,33 +54,9 @@ fn is_virtual(device: &DeviceInfo) -> bool {
     .any(|v| device.name.contains(v))
 }
 
-fn info(device: &Device) -> Option<DeviceInfo> {
-    let desc = device.description().ok()?;
-    // On Windows the full name ("Microphone (USB Mic)") is in `extended`, if there is one.
-    let name = desc
-        .extended()
-        .find(|line| line.contains(desc.name()))
-        .unwrap_or(desc.name())
-        .to_owned();
-    Some(DeviceInfo {
-        id: device.id().ok()?.to_string(),
-        name,
-    })
-}
-
 impl Devices {
     pub fn scan() -> Result<Self> {
-        let host = cpal::default_host();
-        Ok(Self {
-            inputs: host.input_devices()?.filter_map(|d| info(&d)).collect(),
-            outputs: host.output_devices()?.filter_map(|d| info(&d)).collect(),
-            default_input: host
-                .default_input_device()
-                .and_then(|d| Some(d.id().ok()?.to_string())),
-            default_output: host
-                .default_output_device()
-                .and_then(|d| Some(d.id().ok()?.to_string())),
-        })
+        platform::scan()
     }
 
     /// The default microphone. Skips virtual ones from other programs, so noise is not removed twice.
@@ -99,12 +80,15 @@ impl Devices {
             .or_else(|| real().next())
     }
 
-    /// Only VB-CABLE: sending the microphone to speakers by default would make it howl.
+    /// Our own microphone or VB-CABLE: sending the microphone to speakers by default would make it howl.
     pub fn auto_output(&self) -> Option<&DeviceInfo> {
         // The start of the name depends on the Windows language: "CABLE Input" or "Speakers".
-        self.outputs
-            .iter()
-            .find(|d| d.name.contains("VB-Audio Virtual Cable") && !d.name.contains("16 Ch"))
+        let cable = |d: &&DeviceInfo| {
+            d.name.contains("VB-Audio Virtual Cable") && !d.name.contains("16 Ch")
+        };
+        self.own_mic
+            .as_ref()
+            .or_else(|| self.outputs.iter().find(cable))
     }
 
     /// Everything the computer plays goes into the cable, and the person hears nothing.
@@ -219,7 +203,7 @@ impl Engine {
 
         let (mut output, sink) = match &config.output {
             Some(id) => {
-                let (stream, sink) = open_output(&find(id)?, config.buffer_ms, &shared)
+                let (stream, sink) = open_output(id, config.buffer_ms, &shared)
                     .context(tr!("cannot open the output"))?;
                 (Some(stream), Some(sink))
             }
@@ -270,7 +254,7 @@ impl Engine {
         let sink = match device {
             Some(id) => {
                 let shared = Arc::new(Shared::default());
-                let (mut output, sink) = open_output(&find(id)?, buffer_ms, &shared)?;
+                let (mut output, sink) = open_output(id, buffer_ms, &shared)?;
                 output.play(&shared)?;
                 self.monitor = Some((output, shared));
                 Some(sink)
@@ -404,7 +388,7 @@ impl Worker {
 fn open_input(device: &Device, mut worker: Worker, shared: &Arc<Shared>) -> Result<cpal::Stream> {
     let supported = device.default_input_config()?;
     let config = StreamConfig {
-        buffer_size: BufferSize::Default,
+        buffer_size: platform::PORTION,
         ..supported.config()
     };
     let channels = usize::from(config.channels);
@@ -478,15 +462,22 @@ impl Feed {
     }
 }
 
-fn open_output(
-    device: &Device,
-    buffer_ms: f32,
-    shared: &Arc<Shared>,
-) -> Result<(Output, Producer<f32>)> {
-    let supported = device.default_output_config()?;
-    let config = StreamConfig {
-        buffer_size: BufferSize::Default,
-        ..supported.config()
+fn open_output(id: &str, buffer_ms: f32, shared: &Arc<Shared>) -> Result<(Output, Producer<f32>)> {
+    // Our own microphone is not a device that the sound library can find.
+    let device = match id == OWN_MIC {
+        true => None,
+        false => Some(find(id)?),
+    };
+    let config = match &device {
+        Some(device) => StreamConfig {
+            buffer_size: BufferSize::Default,
+            ..device.default_output_config()?.config()
+        },
+        None => StreamConfig {
+            channels: 1,
+            sample_rate: SAMPLE_RATE,
+            buffer_size: BufferSize::Default,
+        },
     };
     let channels = usize::from(config.channels);
     let step = SAMPLE_RATE as f32 / config.sample_rate as f32;
@@ -496,10 +487,11 @@ fn open_output(
         channels,
         shared: shared.clone(),
     };
-    let id = device.id()?.to_string();
-    if let Ok(fast) = FastOutput::open(&id, config.sample_rate, channels) {
-        return Ok((Output::Fast(fast, Some(feed)), tx));
-    }
+    let device = match (FastOutput::open(id, config.sample_rate, channels), device) {
+        (Ok(fast), _) => return Ok((Output::Fast(fast, Some(feed)), tx)),
+        (Err(e), None) => return Err(e),
+        (Err(_), Some(device)) => device,
+    };
     let stream = device.build_output_stream(
         config,
         move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
@@ -635,6 +627,7 @@ mod tests {
                 outputs: list(&["Наушники", "CABLE In 16 Ch (VB-Audio Virtual Cable)", name]),
                 default_input: Some(cable.into()),
                 default_output: Some(name.into()),
+                own_mic: None,
             };
             assert_eq!(devices.auto_input().unwrap().name, "Микрофон (USB Mic)");
             assert_eq!(devices.auto_monitor().unwrap().name, "Наушники");
@@ -649,6 +642,7 @@ mod tests {
             outputs: vec![],
             default_input: Some(cable.into()),
             default_output: None,
+            own_mic: None,
         };
         assert_eq!(devices.auto_input(), None);
         assert_eq!(devices.output(Some("old cable")), None);

@@ -29,7 +29,7 @@ pub enum Request {
     },
     ToggleSound,
     RescanDevices,
-    /// Whether to start with Windows.
+    /// Whether to start with the computer.
     Autostart(bool),
     /// Hear yourself in the headphones.
     Monitor(bool),
@@ -52,6 +52,8 @@ pub struct Snapshot {
     pub outputs: Vec<DeviceInfo>,
     pub auto_input: Option<String>,
     pub auto_output: Option<String>,
+    /// The program makes its own microphone, no cable needed.
+    pub own_mic: bool,
     pub auto_monitor: Option<String>,
     /// Windows plays everything into the cable instead of the headphones.
     #[serde(default)]

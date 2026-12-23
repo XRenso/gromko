@@ -1,8 +1,9 @@
-//! The settings are in `gromko.toml` next to the program.
+//! The settings are in `gromko.toml`: next to the program on Windows, in `~/.config/gromko` on Linux.
 
 use crate::lang::{Lang, tr};
 use crate::{
     dsp::DspParams,
+    platform,
     profiles::{self, Profile},
 };
 use anyhow::{Context, Result};
@@ -12,7 +13,7 @@ use std::{fs, io::ErrorKind, path::PathBuf};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// `None`: the language of Windows.
+    /// `None`: the language of the system.
     pub language: Option<Lang>,
     /// Device ids. `None`: choose automatically.
     pub input: Option<String>,
@@ -42,16 +43,9 @@ impl Default for Settings {
     }
 }
 
-pub fn app_dir() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(PathBuf::from))
-        .unwrap_or_default()
-}
-
 impl Settings {
     fn path() -> PathBuf {
-        app_dir().join("gromko.toml")
+        platform::settings_dir().join("gromko.toml")
     }
 
     pub fn load() -> Result<Self> {
@@ -88,6 +82,9 @@ impl Settings {
 
     pub fn save(&self) -> Result<()> {
         let path = Self::path();
+        if let Some(dir) = path.parent() {
+            let _ = fs::create_dir_all(dir); // a problem shows up on the next line
+        }
         fs::write(&path, toml::to_string_pretty(self)?)
             .with_context(|| tr!("cannot write {}", path.display()))
     }

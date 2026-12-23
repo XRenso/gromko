@@ -1,6 +1,7 @@
 //! The language of the program. The code holds English text inside `tr!`, the Russian text is in
 //! `lang/ru.txt`. Without a translation the English text is shown.
 
+use crate::platform;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -10,7 +11,6 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Lang {
@@ -41,7 +41,7 @@ macro_rules! tr {
 }
 pub(crate) use tr;
 
-/// `None`: the language of Windows.
+/// `None`: the language of the system.
 pub fn set(lang: Option<Lang>) {
     let lang = lang.unwrap_or_else(system);
     RUSSIAN.store(lang == Lang::Russian, Ordering::Relaxed);
@@ -55,10 +55,8 @@ pub fn current() -> Lang {
 }
 
 fn system() -> Lang {
-    const RUSSIAN: u16 = 0x19;
-    // The low 10 bits are the language, the rest is the country. Tests must not depend on Windows.
-    let id = unsafe { GetUserDefaultUILanguage() };
-    match !cfg!(test) && id & 0x3ff == RUSSIAN {
+    // Tests must not depend on the computer.
+    match !cfg!(test) && platform::speaks_russian() {
         true => Lang::Russian,
         false => Lang::English,
     }
@@ -100,11 +98,20 @@ mod tests {
     /// Finds typos and translations of text that is no longer in the code.
     #[test]
     fn every_translation_is_used() {
-        let src = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
-        let code: String = std::fs::read_dir(src)
-            .unwrap()
-            .filter_map(|file| std::fs::read_to_string(file.unwrap().path()).ok())
-            .collect();
+        fn read(dir: &std::path::Path, code: &mut String) {
+            for file in std::fs::read_dir(dir).unwrap() {
+                let path = file.unwrap().path();
+                match path.is_dir() {
+                    true => read(&path, code),
+                    false => *code += &std::fs::read_to_string(path).unwrap_or_default(),
+                }
+            }
+        }
+        let mut code = String::new();
+        read(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut code,
+        );
         for (english, russian) in TABLE.iter() {
             let quoted = format!("\"{}\"", english.replace('"', "\\\""));
             assert!(code.contains(&quoted), "not in the code: {english}");

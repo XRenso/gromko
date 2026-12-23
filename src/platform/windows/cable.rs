@@ -2,7 +2,8 @@
 //!
 //! The installer stays visible on purpose: VB-CABLE is donationware, and people must see whose it is.
 
-use crate::{lang::tr, net};
+use super::net;
+use crate::lang::tr;
 use anyhow::{Context, Result, ensure};
 use std::{fs, path::Path, process::Command};
 use windows::{
