@@ -1628,6 +1628,7 @@ dependencies = [
  "cpal",
  "deep-filter-rt",
  "eframe",
+ "egui",
  "hound",
  "ksni",
  "ndarray",

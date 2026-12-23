@@ -27,6 +27,8 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globali
 audio_thread_priority = "0.35"
 cpal = { version = "0.18", features = ["pipewire", "realtime-dbus"] }
 eframe = { version = "0.38", default-features = false, features = ["wayland", "x11"] }
+# The built-in icons: a gear, headphones and a trash bin.
+egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
 ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"] }
 pipewire = { version = "0.10", features = ["v0_3_53"] }
 sha2 = "0.11"
