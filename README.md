@@ -51,9 +51,10 @@ You need [Rust](https://rustup.rs) and the Visual C++ build tools.
     cargo run --release
 
 The close button hides the window in the tray, Quit is in the tray menu. `--start` turns the sound on at
-once, `--tray` starts without a window. The settings are in `gromko.toml` next to the program,
-errors and crashes are in `gromko.log`. The log has device names and folders but no voice, and the program sends it
-nowhere.
+once, `--tray` starts without a window. The settings are in `gromko.toml` next to the program.
+
+Errors and crashes are in `gromko.log` next to it, **Settings → Log** opens the file. It has names of devices and
+folders but no voice, and the program sends it nowhere.
 
 ## How it works
 
@@ -87,22 +88,11 @@ tools are in [AGENTS.md](AGENTS.md).
 
 ## Checks
 
+    cargo fmt --check
+    cargo clippy --all-targets
     cargo test
-    cargo audit               # known vulnerabilities, needs: cargo install cargo-audit
-    cargo test -- --ignored   # is the known VB-CABLE pack still on the site (downloads it)
-    pwsh scripts/update.ps1   # build and replace the running program
-    cargo run --release --example bench
-    cargo run --release --example compare -- speech.wav
-    cargo run --release --example profiles -- voice.wav folder   # listen to all profiles
-    cargo run --release --example gate -- voice.wav words.wav    # silence in pauses, whole words
-    cargo run --release --example calibrate -- voice.wav         # what calibration decides
-    cargo run --release --example live -- "Realtek" 15 mute
 
-## Release
-
-1. Raise `version` in `Cargo.toml`, write what is new in `CHANGELOG.md`, run `cargo check`, commit.
-2. Tag it with the same number and push: `git tag v0.2.0`, then `git push origin master v0.2.0`.
-3. GitHub checks the code, builds the program and publishes the release. After that people see **Update**.
+The programs in `examples/` measure the load and the sound. The first lines of each file say how to run it.
 
 ## License
 

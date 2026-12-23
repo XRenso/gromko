@@ -1,6 +1,6 @@
 # Decisions
 
-Measured on 2026-12-23 on a laptop (Ryzen 7 7735HS, RTX 4060 Laptop, 16 GB).
+Measured in December 2026 on a laptop with a Ryzen 7 7735HS.
 The speech in quality measurements is synthetic, and so are the key clicks.
 
 ## D-01. Rust, processing on the CPU
@@ -10,21 +10,19 @@ not promise a higher average FPS.
 
 ## D-02. VB-CABLE instead of our own driver
 Our own virtual microphone needs a driver signed by Microsoft (see D-18).
-- Both ends of the cable are needed. The author once turned CABLE Input off, and Discord heard silence.
+- Both ends of the cable are needed. If CABLE Input is off, other programs hear silence.
 - The name depends on the Windows language: "CABLE Input" or "Speakers (VB-Audio Virtual Cable)".
   We look for "VB-Audio Virtual Cable" and skip the "16 Ch" variant.
 - The installer makes the cable the default output, a person has to switch it back.
 - We never play to speakers or headphones automatically: the microphone would howl.
 
 ## D-03. egui, the window is a separate process
-We checked that Spotifast uses the same egui (~68 MB) and Discord Phoenix uses GPUI (~220 MB).
-Standard Windows controls are lighter but hard to customize.
+A window with egui takes ~68 MB, with GPUI ~220 MB. Standard Windows controls are lighter but hard to customize.
 Closing a window inside one process left 70-80 MB behind and leaked with every opening.
 With a separate process the tray holds a steady 16 MB with RNNoise and ~45 MB with DeepFilterNet.
 The processes talk in JSON lines through stdin and stdout of the window.
 
-The window is a "compact panel", which the author chose from three variants (the others were cards and a side
-menu). The font is Segoe UI from Windows: the standard one has no arrows.
+The font is Segoe UI from Windows: the standard one has no arrows.
 
 ## D-04. The queue adjusts its speed
 The clocks of the microphone and the output differ. Without correction the queue runs dry or grows in an hour.
@@ -90,7 +88,7 @@ they depend on the room and the microphone, and switching a profile does not res
 - Check the loudness of profiles with `examples/profiles.rs` on a real recording.
 
 ## D-12. A window without scrolling, calibration, "Hear myself"
-The author disliked the long window, cut tooltips and too many profiles. Friends will use the program too.
+A long window, cut tooltips and nine standard profiles were hard to use.
 - The window size is fixed. The main page has only everyday things, the rest is on the "Voice" and "Settings"
   pages. Put a new setting there, not on the main page.
 - Hints are in a line at the bottom: tooltips were cut by the window edge.
@@ -100,11 +98,10 @@ The author disliked the long window, cut tooltips and too many profiles. Friends
   counters. It does not turn on for the output that other people hear. It stops when the window closes.
 - Calibration (`src/calibrate.rs`) compares the bands of the denoised speech with the average speech spectrum
   and corrects 70% of the difference. The result goes to the "My voice" profile, at about -20 dB.
-  It does not touch the denoiser. Length: D-14. Tested on synthetic speech and one old recording, not by ear.
+  It does not touch the denoiser. Length: D-14. Tested on synthetic speech and one recording, not by ear.
 
 ## D-13. A gate after the denoiser
-In pauses the author heard finger snaps, the laptop, keys and breath. The network had not changed: it always
-left -50 to -60 dB in pauses, in places up to -36. "Hear myself" just made it audible.
+The network leaves -50 to -60 dB in pauses, in places up to -36: finger snaps, a fan, keys and breath can be heard.
 Now there is full silence between phrases (`src/dsp/gate.rs`). RNNoise listens to the sound before the denoiser
 (30 ms earlier than the output, so latency did not grow) and after it. The load is about 10% of a core.
 - Opening only when both agree does not work: some Russian words lost up to 80 ms of their first consonant.
@@ -120,14 +117,12 @@ On 2.5 s pieces the knobs differ from the full recording mostly by up to 1.5 dB,
 Background noise is measured in the pauses of the same recording, no separate silence is needed.
 
 ## D-15. The name Gromko and the slime
-The author chose the name ("loudly" in Russian) and the picture: a cube slime, not a copy of the Minecraft one.
+The name means "loudly" in Russian. The picture is a cube slime, not a copy of the Minecraft one.
 Shapes in `src/icon.rs` define the picture, and `build.rs` makes the file icon from them.
 `docs/images/logo.svg` repeats the same shapes for the README.
-On the first start the program reads the old `mic-fx.toml` settings (and saves to `gromko.toml`) and moves
-autostart.
 
 ## D-16. A slime instead of a microphone button
-A big green circle felt too bright, the author wants minimalism without extra details.
+A big green circle was too bright. The window should be calm, without extra details.
 The slime is the button: its mouth opens with the voice, it sleeps without sound, it turns red on a problem.
 Only the slime and the progress bars have colour. Selected and switched on is light, the rest is grey.
 
@@ -159,8 +154,7 @@ A Mac version is not planned.
 English is the main language, so that anybody can work on the code. The window follows the language of Windows,
 and the settings have a button to switch. English text lives in the code inside `tr!`, Russian in `lang/ru.txt`:
 a developer without Russian just writes English, and nothing breaks.
-Standard profiles are stored under English names and shown in the current language. Russian names from older
-settings are recognized.
+Standard profiles are stored under English names and shown in the current language.
 
 ## D-20. A log next to the program
 On another computer there was nothing to look at: the release has no console, and a crash left no trace.

@@ -1,7 +1,5 @@
 # Changelog
 
-The release page takes its text from here: the section must have the same number as the version.
-
 ## 0.1.3
 
 - Voice profiles survive a damaged settings file: it is kept as `gromko-broken.toml`.

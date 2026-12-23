@@ -15,8 +15,6 @@ const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Task Manager remembers here that the user turned autostart off.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const NAME: &str = "Gromko";
-/// The old name of the program.
-const OLD_NAME: &str = "mic-fx";
 
 pub fn enabled() -> bool {
     exists(RUN, NAME) && !blocked(NAME)
@@ -33,17 +31,9 @@ pub fn set(on: bool) -> Result<()> {
     .context(tr!("cannot change autostart"))
 }
 
-/// Moves autostart from the old name of the program and from the old place of the file.
-pub fn migrate() -> Result<()> {
-    follow(RUN, &std::env::current_exe()?.to_string_lossy())?;
-    if !exists(RUN, OLD_NAME) {
-        return Ok(());
-    }
-    if !blocked(OLD_NAME) {
-        set(true)?;
-    }
-    delete(RUN, OLD_NAME)?;
-    delete(APPROVED, OLD_NAME)
+/// If the person moved the program, autostart moves too.
+pub fn repair() -> Result<()> {
+    follow(RUN, &std::env::current_exe()?.to_string_lossy())
 }
 
 /// The person moved the program: Windows would look for it in the old place. If there is still a

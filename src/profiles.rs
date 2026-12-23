@@ -156,19 +156,6 @@ impl Settings {
         self.select_profile(Some(index));
     }
 
-    /// Settings from older versions hold the standard names in Russian.
-    pub fn use_standard_names(&mut self) {
-        for i in 0..self.profiles.len() {
-            let Some(name) = standard_name(&self.profiles[i].name) else {
-                continue;
-            };
-            let old = self.profiles[i].name.clone();
-            if old != name && self.profiles.iter().all(|p| p.name != name) {
-                self.rename_profile(i, name);
-            }
-        }
-    }
-
     pub fn missing_standard(&self) -> impl Iterator<Item = Profile> {
         standard()
             .into_iter()
@@ -237,13 +224,8 @@ mod tests {
     }
 
     #[test]
-    fn russian_standard_names_are_the_same_profiles() {
+    fn russian_standard_name_is_taken_too() {
         let mut s = Settings::default();
-        s.profiles[2].name = "Рация".into();
-        s.profile = "Рация".into();
-        s.use_standard_names();
-        assert_eq!(s.profiles, standard());
-        assert_eq!(s.profile, "Walkie-talkie");
         s.rename_profile(0, "Рация");
         assert_eq!(s.profiles[0].name, "Walkie-talkie 2");
     }

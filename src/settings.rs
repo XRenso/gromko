@@ -59,12 +59,7 @@ impl Settings {
     }
 
     pub fn load() -> Result<Self> {
-        let mut path = Self::path();
-        // Settings left from the old name of the program.
-        let old = path.with_file_name("mic-fx.toml");
-        if !path.exists() && old.exists() {
-            path = old;
-        }
+        let path = Self::path();
         match fs::read_to_string(&path) {
             Ok(text) => Self::parse(&text).with_context(|| tr!("mistake in {}", path.display())),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self::default()),
@@ -80,7 +75,6 @@ impl Settings {
 
     fn parse(text: &str) -> Result<Self, toml::de::Error> {
         let mut settings: Self = toml::from_str(text)?;
-        settings.use_standard_names();
         // The file may be from an older version or edited by hand: make the choice, profile and knobs agree.
         let chosen = settings
             .profiles

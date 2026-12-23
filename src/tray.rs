@@ -46,7 +46,7 @@ pub fn run(start: bool, hidden: bool) -> Result<()> {
         crate::update::CURRENT,
         log::system()
     ));
-    let moved = autostart::migrate();
+    let moved = autostart::repair();
     let mut app = App::new(start);
     if let Err(e) = moved {
         app.report(format!("{e:#}"));
