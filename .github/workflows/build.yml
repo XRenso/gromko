@@ -5,7 +5,14 @@ on:
   push:
     branches: [master]
     tags: ['v*']
+    # Text and pictures do not need a build. A tag always builds.
+    paths-ignore: ['**.md', 'docs/**']
   pull_request:
+
+# A new push stops the checks of the previous one, but never a release.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 permissions:
   contents: read
@@ -45,6 +52,8 @@ jobs:
             ~/.cargo/registry
             target
           key: ${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml') }}
+          # A new version changes Cargo.lock: the libraries still come from the last build.
+          restore-keys: ${{ runner.os }}-
       - run: cargo fmt --check
       - run: cargo clippy --release --all-targets --locked -- -D warnings
       # The same profile as the release: the libraries are built once.
