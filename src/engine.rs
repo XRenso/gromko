@@ -120,6 +120,11 @@ impl Devices {
             .find(|d| Some(&*d.id) == chosen)
             .or_else(|| self.auto_output())
     }
+
+    /// The sound goes to `used` instead of the chosen output, and the chosen one is here now.
+    pub fn output_is_back(&self, chosen: Option<&str>, used: Option<&str>) -> bool {
+        chosen != used && self.outputs.iter().any(|d| Some(&*d.id) == chosen)
+    }
 }
 
 pub struct EngineConfig {
@@ -642,6 +647,10 @@ mod tests {
             assert_eq!(devices.output(Some("Наушники")).unwrap().name, "Наушники");
             assert_eq!(devices.output(Some("old cable")).unwrap().name, name);
             assert!(devices.cable_is_default());
+            let back = |chosen, used| devices.output_is_back(chosen, used);
+            assert!(back(Some("Наушники"), Some(name)));
+            assert!(!back(Some("Наушники"), Some("Наушники")));
+            assert!(!back(Some("old cable"), Some(name)) && !back(None, Some(name)));
         }
         // The microphone is not here yet: the cable must not replace it.
         let devices = Devices {

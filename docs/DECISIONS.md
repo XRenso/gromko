@@ -77,6 +77,8 @@ Latency inside the cable and Discord is not included.
 A line in `HKCU\...\Run` with `--start --tray`: no administrator rights, visible in Task Manager.
 After login a USB microphone may appear late. We never take the cable instead of a microphone (the sound would
 loop into itself), and for the first 90 seconds we check if a better microphone has appeared.
+If the file from this line is gone, the program was moved: the next start writes its new place. If the file is
+still there, this is a second copy, and the line does not change.
 
 ## D-11. Voice profiles
 A profile holds only the character of the voice (`Effects`). The denoiser, auto volume and devices are shared:

@@ -2,6 +2,14 @@
 
 The release page takes its text from here: the section must have the same number as the version.
 
+## 0.1.2
+
+- Autostart works again after you move the program: start it once from the new place.
+- If the chosen output was not connected, the sound returns to it when it appears.
+
+**По-русски:** автозапуск не ломается, если перенести программу: запусти её один раз с нового места. Звук сам
+возвращается к выбранному выходу, когда тот появился.
+
 ## 0.1.1
 
 - The "Install VB-CABLE" button shows up again if the cable was removed.

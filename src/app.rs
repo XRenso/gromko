@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 /// How often to retry after the sound stops.
 const RETRY: Duration = Duration::from_secs(2);
+/// How often to check if the chosen output is back, while the sound goes to the cable.
+const RETURN: Duration = Duration::from_secs(10);
 /// Right after Windows starts, the real microphone may show up late. Wait this long for it.
 const SETTLE: Duration = Duration::from_secs(90);
 /// Do not write the file on every slider move.
@@ -40,6 +42,8 @@ pub struct App {
     last_try: Option<Instant>,
     /// The microphone we listen to now.
     input: Option<String>,
+    /// The output we play to now. Not the chosen one if that is not connected.
+    used_output: Option<String>,
     born: Instant,
     autostart: bool,
     monitor: bool,
@@ -66,6 +70,7 @@ impl App {
             sound_on: false,
             last_try: None,
             input: None,
+            used_output: None,
             born: Instant::now(),
             autostart: autostart::enabled(),
             monitor: false,
@@ -294,14 +299,17 @@ impl App {
         }
     }
 
-    /// There was no cable, or we took the wrong microphone: check if the right one is here now.
+    /// There was no cable, or we took the wrong device: check if the right one is here now.
     fn look_for_devices(&mut self) {
         let Some(engine) = &self.engine else { return };
         let no_output = !engine.has_output();
         let settling = self.settings.input.is_none() && self.born.elapsed() < SETTLE;
+        let chosen = self.settings.output.clone();
+        let replaced = chosen.is_some() && chosen != self.used_output;
+        let pause = if no_output || settling { RETRY } else { RETURN };
         if self.calibration.is_none()
-            && (no_output || settling)
-            && self.last_try.is_none_or(|t| t.elapsed() > RETRY)
+            && (no_output || settling || replaced)
+            && self.last_try.is_none_or(|t| t.elapsed() > pause)
         {
             self.last_try = Some(Instant::now());
             self.rescan();
@@ -310,7 +318,10 @@ impl App {
                     .devices
                     .auto_input()
                     .is_some_and(|d| Some(&d.id) != self.input.as_ref());
-            if better || (no_output && self.output().is_some()) {
+            let back = self
+                .devices
+                .output_is_back(chosen.as_deref(), self.used_output.as_deref());
+            if better || back || (no_output && self.output().is_some()) {
                 self.start();
             }
         }
@@ -348,6 +359,7 @@ impl App {
             .or(self.devices.auto_input().map(|d| d.id.clone()));
         let output = self.output();
         self.input.clone_from(&input);
+        self.used_output.clone_from(&output);
         let result = input
             .ok_or_else(|| anyhow::anyhow!(tr!("no microphone found")))
             .and_then(|input| {

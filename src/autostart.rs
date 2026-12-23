@@ -2,7 +2,7 @@
 
 use crate::lang::tr;
 use anyhow::{Context, Result};
-use std::ptr::null_mut;
+use std::{path::Path, ptr::null_mut};
 use windows_sys::Win32::{
     Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
     System::Registry::{
@@ -33,8 +33,9 @@ pub fn set(on: bool) -> Result<()> {
     .context(tr!("cannot change autostart"))
 }
 
-/// Moves autostart from the old name to the new one, if it was on.
+/// Moves autostart from the old name of the program and from the old place of the file.
 pub fn migrate() -> Result<()> {
+    follow(RUN, &std::env::current_exe()?.to_string_lossy())?;
     if !exists(RUN, OLD_NAME) {
         return Ok(());
     }
@@ -43,6 +44,24 @@ pub fn migrate() -> Result<()> {
     }
     delete(RUN, OLD_NAME)?;
     delete(APPROVED, OLD_NAME)
+}
+
+/// The person moved the program: Windows would look for it in the old place. If there is still a
+/// file there, this is only another copy, and autostart stays with the first one.
+fn follow(key: &str, exe: &str) -> Result<()> {
+    let lost = read(key, NAME).is_some_and(|line| !Path::new(target(&line)).exists());
+    if lost {
+        write(key, NAME, &command(exe))?;
+    }
+    Ok(())
+}
+
+/// The file that this autostart line starts.
+fn target(line: &str) -> &str {
+    match line.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().unwrap_or(rest),
+        None => line.split(" --").next().unwrap_or(line),
+    }
 }
 
 /// With sound at once and without a window.
@@ -62,19 +81,33 @@ fn check(code: u32) -> Result<()> {
 }
 
 fn exists(key: &str, name: &str) -> bool {
+    read(key, name).is_some()
+}
+
+fn read(key: &str, name: &str) -> Option<String> {
     let (key, name) = (wide(key), wide(name));
-    let code = unsafe {
+    let get = |data: *mut u16, size: &mut u32| unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
             key.as_ptr(),
             name.as_ptr(),
             RRF_RT_REG_SZ,
             null_mut(),
-            null_mut(),
-            null_mut(),
-        )
+            data.cast(),
+            size,
+        ) == ERROR_SUCCESS
     };
-    code == ERROR_SUCCESS
+    let mut size = 0; // in bytes, together with the zero at the end
+    if !get(null_mut(), &mut size) {
+        return None;
+    }
+    let mut data = vec![0u16; size as usize / 2 + 1];
+    size = data.len() as u32 * 2;
+    if !get(data.as_mut_ptr(), &mut size) {
+        return None;
+    }
+    let text = data.split(|&c| c == 0).next()?;
+    Some(String::from_utf16_lossy(text))
 }
 
 /// An odd first byte means "off".
@@ -130,13 +163,34 @@ mod tests {
         );
     }
 
+    #[test]
+    fn autostart_follows_a_moved_program() {
+        const KEY: &str = r"Software\gromko-test-moved";
+        let here = std::env::current_exe().unwrap();
+        let here = here.to_str().unwrap();
+        let line = || read(KEY, NAME);
+
+        follow(KEY, here).unwrap();
+        assert_eq!(line(), None, "it was off and stays off");
+        write(KEY, NAME, &command(r"C:\no such\папка\gromko.exe")).unwrap();
+        follow(KEY, here).unwrap();
+        assert_eq!(line(), Some(command(here)));
+        follow(KEY, r"D:\another copy\gromko.exe").unwrap();
+        assert_eq!(line(), Some(command(here)), "the first copy is still there");
+
+        let key = wide(KEY);
+        unsafe {
+            windows_sys::Win32::System::Registry::RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr())
+        };
+    }
+
     /// Uses its own key and does not touch the real autostart.
     #[test]
     fn registry_round_trip() {
         const KEY: &str = r"Software\gromko-test";
         let name = "value";
         write(KEY, name, "x").unwrap();
-        assert!(exists(KEY, name));
+        assert_eq!(read(KEY, name).unwrap(), "x");
         delete(KEY, name).unwrap();
         assert!(!exists(KEY, name));
         delete(KEY, name).unwrap();
