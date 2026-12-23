@@ -13,9 +13,10 @@ trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 pipewire >"$out/pipewire.log" 2>&1 & sleep 1
 wireplumber >"$out/wireplumber.log" 2>&1 &
 pipewire-pulse >"$out/pulse.log" 2>&1 & sleep 2
-pactl load-module module-null-sink sink_name=room media.class=Audio/Source \
-  node.description=RoomMic channel_map=mono >/dev/null 2>&1 ||
-  pw-cli create-node adapter '{ factory.name=support.null-audio-sink node.name=room node.description=RoomMic media.class=Audio/Source object.linger=true audio.position=[MONO] }'
+# What goes into "mouth" comes out of the microphone "room". A null sink with the class Audio/Source would
+# not do: WirePlumber 0.4 waits for its ports forever and connects nobody.
+pw-loopback -c 1 -m '[ MONO ]' --capture-props='media.class=Audio/Sink node.name=mouth' \
+  --playback-props='media.class=Audio/Source node.name=room node.description=RoomMic' >"$out/loopback.log" 2>&1 &
 pactl load-module module-null-sink sink_name=phones sink_properties=node.description=Phones >/dev/null
 sleep 1
 
@@ -34,9 +35,12 @@ jq -e '[.[] | select(.info.props."node.name" == "gromko" and .info.props."media.
 
 length=$(soxi -D "$out/in.wav" | cut -d. -f1)
 timeout $((length + 4)) pw-record --target gromko --rate 48000 --channels 1 "$out/out.wav" & sleep 1
-pw-play --target room "$out/in.wav" & sleep $((length + 4))
+pw-play --target mouth "$out/in.wav" & sleep 3
+pw-link -l >"$out/links.txt" || true
+sleep $((length + 1))
 
-echo "Links:"; pw-link -l | head -40
+# Too late to look at the links after the recorder is gone.
+echo "Links:"; cat "$out/links.txt"
 for file in in out; do echo "== $file"; sox "$out/$file.wav" -n stat 2>&1 | grep -E "Length|Maximum amp|RMS.*amp"; done
 loud=$(sox "$out/out.wav" -n stat 2>&1 | awk '/RMS.*amplitude/ {print $3}')
 awk -v r="$loud" 'BEGIN { exit !(r > 0.01) }' || { echo "Gromko is silent"; cat "$out/gromko.log"; exit 1; }
