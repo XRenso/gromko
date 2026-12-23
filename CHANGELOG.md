@@ -2,6 +2,15 @@
 
 The release page takes its text from here: the section must have the same number as the version.
 
+## 0.1.1
+
+- The "Install VB-CABLE" button shows up again if the cable was removed.
+- After the installation the new cable becomes the output by itself.
+- The hint after the installation is shown only while it is needed.
+
+**По-русски:** если кабель удалили, кнопка установки появляется снова. После установки новый кабель сам становится
+выходом, а подсказка исчезает, когда она не нужна.
+
 ## 0.1.0
 
 The first public version.

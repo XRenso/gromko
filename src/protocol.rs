@@ -53,6 +53,9 @@ pub struct Snapshot {
     pub auto_input: Option<String>,
     pub auto_output: Option<String>,
     pub auto_monitor: Option<String>,
+    /// Windows plays everything into the cable instead of the headphones.
+    #[serde(default)]
+    pub cable_is_default: bool,
     /// The user turned the sound on. `stats` may still be missing if the sound stopped.
     pub sound_on: bool,
     pub autostart: bool,

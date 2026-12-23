@@ -107,6 +107,12 @@ impl Devices {
             .find(|d| d.name.contains("VB-Audio Virtual Cable") && !d.name.contains("16 Ch"))
     }
 
+    /// Everything the computer plays goes into the cable, and the person hears nothing.
+    pub fn cable_is_default(&self) -> bool {
+        self.auto_output()
+            .is_some_and(|d| Some(&d.id) == self.default_output.as_ref())
+    }
+
     /// The chosen output, or the cable if the chosen one is gone: a reinstalled cable gets a new id.
     pub fn output(&self, chosen: Option<&str>) -> Option<&DeviceInfo> {
         self.outputs
@@ -635,6 +641,7 @@ mod tests {
             assert_eq!(devices.auto_output().unwrap().name, name);
             assert_eq!(devices.output(Some("Наушники")).unwrap().name, "Наушники");
             assert_eq!(devices.output(Some("old cable")).unwrap().name, name);
+            assert!(devices.cable_is_default());
         }
         // The microphone is not here yet: the cable must not replace it.
         let devices = Devices {
@@ -645,6 +652,7 @@ mod tests {
         };
         assert_eq!(devices.auto_input(), None);
         assert_eq!(devices.output(Some("old cable")), None);
+        assert!(!devices.cable_is_default());
     }
 
     /// Returns (glitches, average queue length in ms) for `minutes` minutes.
