@@ -251,6 +251,7 @@ impl App {
             auto_output: self.devices.auto_output().map(|d| d.name.clone()),
             own_mic: self.devices.own_mic.is_some(),
             auto_monitor: self.devices.auto_monitor().map(|d| d.name.clone()),
+            cable_is_default: self.devices.cable_is_default(),
             sound_on: self.sound_on,
             autostart: self.autostart,
             stats: self.engine.as_ref().map(Engine::stats),

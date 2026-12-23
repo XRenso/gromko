@@ -148,6 +148,8 @@ On Windows every virtual microphone is a driver. NVIDIA Broadcast installs its o
 So the button downloads VB-CABLE from its author's site and opens the author's installer. We do not hide the
 installer and do not ship the file: VB-CABLE is donationware, and its terms want people to see that.
 The SHA-256 is fixed in the code. If the file on the site changes, the program offers to open the site.
+The button also clears the output choice once, so the new cable is used and a later choice stays. The hint about
+headphones is shown only while Windows plays into the cable.
 On Linux a program can create a microphone through PipeWire without a driver. A Linux version is possible later.
 A Mac version is not planned.
 

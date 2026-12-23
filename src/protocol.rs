@@ -55,6 +55,9 @@ pub struct Snapshot {
     /// The program makes its own microphone, no cable needed.
     pub own_mic: bool,
     pub auto_monitor: Option<String>,
+    /// Windows plays everything into the cable instead of the headphones.
+    #[serde(default)]
+    pub cable_is_default: bool,
     /// The user turned the sound on. `stats` may still be missing if the sound stopped.
     pub sound_on: bool,
     pub autostart: bool,

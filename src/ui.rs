@@ -107,6 +107,9 @@ struct Window {
     deleting: bool,
     #[cfg(windows)]
     cable: Arc<std::sync::Mutex<cable::Stage>>,
+    /// When the hint about the default output last asked for the device list.
+    #[cfg(windows)]
+    rescanned: Option<Instant>,
     error: Option<String>,
 }
 
@@ -146,6 +149,8 @@ impl Window {
             deleting: false,
             #[cfg(windows)]
             cable: Arc::default(),
+            #[cfg(windows)]
+            rescanned: None,
             error: None,
         }
     }
@@ -332,12 +337,14 @@ impl Window {
                     "VB-CABLE is installed. If the cable does not appear, restart the computer.";
                 ui.colored_label(MUTED, lang::translate(what));
             }
-            // The installer makes the cable the default output of the computer.
-            cable::Stage::Done => {
-                let what = "VB-CABLE is installed. If the computer went silent, choose your headphones as the output again.";
+            // The installer can make the cable the default output of the computer.
+            cable::Stage::Done if self.state.cable_is_default => {
+                let what = "The computer now plays into the cable. Choose your headphones as the output again.";
                 ui.colored_label(MUTED, lang::translate(what));
                 self.sound_settings_button(ui);
+                self.rescan_later(ui.ctx());
             }
+            cable::Stage::Done => {}
             cable::Stage::Failed(reason) => {
                 ui.colored_label(RED, reason);
                 if ui.button(tr!("Try again")).clicked() {
@@ -363,8 +370,21 @@ impl Window {
         self.error = opened.err().map(|e| tr!("cannot open: {}", e));
     }
 
+    /// The hint must go away by itself when the person fixes the output.
     #[cfg(windows)]
-    fn install_cable(&self, ctx: &egui::Context) {
+    fn rescan_later(&mut self, ctx: &egui::Context) {
+        const PAUSE: Duration = Duration::from_secs(2);
+        if self.rescanned.is_none_or(|t| t.elapsed() >= PAUSE) {
+            self.rescanned = Some(Instant::now());
+            self.ask(Request::RescanDevices);
+        }
+        ctx.request_repaint_after(PAUSE);
+    }
+
+    #[cfg(windows)]
+    fn install_cable(&mut self, ctx: &egui::Context) {
+        // The old choice is not connected, or there would be no button. From now on it is the new cable.
+        self.settings.output = None;
         let (stage, ctx) = (self.cable.clone(), ctx.clone());
         std::thread::spawn(move || {
             cable::install(|now| {
@@ -725,14 +745,22 @@ impl Window {
                 s.auto_monitor.as_deref(),
             );
             if !s.own_mic {
+                // The chosen output is gone: the sound goes to the cable, so show the cable.
+                let gone = |id: &String| s.outputs.iter().all(|d| d.id != *id);
+                let shown = own.output.clone();
+                let shown = shown.filter(|id| s.auto_output.is_none() || !gone(id));
+                let mut output = shown.clone();
                 picker(
                     ui,
                     tr!("Output"),
                     tr!("The virtual cable that other programs take the sound from."),
-                    &mut own.output,
+                    &mut output,
                     &s.outputs,
                     s.auto_output.as_deref(),
                 );
+                if output != shown {
+                    own.output = output;
+                }
             }
             if let Some(name) = virtual_mic {
                 ui.colored_label(
@@ -1495,6 +1523,7 @@ mod tests {
                 };
                 let mut output = self.ctx.run_ui(input, |ui| match self.window.page {
                     Page::Versions => self.window.versions_ui(ui),
+                    Page::Settings => self.window.settings_ui(ui),
                     _ => self.window.home_ui(ui),
                 });
                 output.textures_delta.clear();
@@ -1630,6 +1659,37 @@ mod tests {
         }
         let texts = include_str!("../lang/ru.txt").replace(['\r', '\n'], "");
         assert_eq!(absent(&texts, FontFamily::Proportional), "");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn hint_after_the_cable_goes_away() {
+        let hint =
+            "The computer now plays into the cable. Choose your headphones as the output again.";
+        let mut hands = Hands::new();
+        hands.window.state.auto_output = Some("CABLE Input (VB-Audio Virtual Cable)".into());
+        hands.window.state.cable_is_default = true;
+        hands.act(vec![]);
+        assert!(hands.find(hint).is_none(), "only after the installation");
+        *hands.window.cable.lock().unwrap() = cable::Stage::Done;
+        hands.act(vec![]);
+        assert!(hands.find(hint).is_some());
+        hands.window.state.cable_is_default = false;
+        hands.act(vec![]);
+        assert!(hands.find(hint).is_none());
+    }
+
+    #[test]
+    fn new_cable_replaces_the_old_output() {
+        let mut hands = Hands::new();
+        hands.window.page = Page::Settings;
+        hands.window.settings.output = Some("removed".into());
+        hands.act(vec![]);
+        assert!(hands.find("Disconnected").is_some());
+        hands.window.state.auto_output = Some("CABLE Input (VB-Audio Virtual Cable)".into());
+        hands.act(vec![]);
+        assert!(hands.find("Disconnected").is_none());
+        assert!(hands.find("VB-Audio Virtual Cable").is_some());
     }
 
     #[test]
