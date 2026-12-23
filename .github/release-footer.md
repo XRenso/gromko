@@ -12,5 +12,3 @@
 
 Windows may warn about an unknown publisher: the program has no paid signature.
 Already have Gromko? Press **Update** in its window.
-
-[Инструкция на русском](https://github.com/XRenso/gromko/blob/master/README.ru.md)
