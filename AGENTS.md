@@ -46,6 +46,7 @@ The first release build takes 5-6 minutes. Run it in the background.
 - `scripts/update.ps1` replaces the running program and interrupts the microphone. Ask the person first.
   With `-BuildOnly` it only builds.
 - A `v*` tag on GitHub releases the version to all users at once. Push one only when the person asked.
+  The release page takes its text from `CHANGELOG.md`: write it for users, with a short Russian summary.
 - `examples/live.rs` plays sound to a real device. Name the output and add `mute`.
 
 ## Style

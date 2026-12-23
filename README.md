@@ -97,7 +97,7 @@ tools are in [AGENTS.md](AGENTS.md).
 
 ## Release
 
-1. Raise `version` in `Cargo.toml`, run `cargo check`, commit.
+1. Raise `version` in `Cargo.toml`, write what is new in `CHANGELOG.md`, run `cargo check`, commit.
 2. Tag it with the same number and push: `git tag v0.2.0`, then `git push origin master v0.2.0`.
 3. GitHub checks the code, builds the program and publishes the release. After that people see **Update**.
 

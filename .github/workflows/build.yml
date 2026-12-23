@@ -33,11 +33,12 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup update stable --no-self-update
-      - name: Tag must match the version in Cargo.toml
+      - name: Tag must match Cargo.toml and CHANGELOG.md
         if: github.ref_type == 'tag'
         run: |
           $version = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).packages[0].version
           if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Cargo.toml: $version, tag: $env:GITHUB_REF_NAME" }
+          ./scripts/release-notes.ps1 -Version $version -Out notes.md
       - uses: actions/cache@v4
         with:
           path: |
@@ -56,4 +57,4 @@ jobs:
         run: |
           ./scripts/licenses.ps1 -Out licenses.txt
           gh release create $env:GITHUB_REF_NAME target/release/gromko.exe licenses.txt `
-            --title "Gromko $($env:GITHUB_REF_NAME.TrimStart('v'))" --generate-notes --verify-tag
+            --title "Gromko $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes-file notes.md --verify-tag
