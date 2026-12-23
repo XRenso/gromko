@@ -2,6 +2,12 @@
 
 The release page takes its text from here: the section must have the same number as the version.
 
+## 0.1.3
+
+- "Choose automatically" in the output list now also forgets an output that is no longer connected.
+
+**По-русски:** «Выбирать автоматически» в списке выходов теперь стирает и выход, которого больше нет.
+
 ## 0.1.2
 
 - Autostart works again after you move the program: start it once from the new place.

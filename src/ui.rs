@@ -731,10 +731,9 @@ impl Window {
             );
             // The chosen output is gone: the sound goes to the cable, so show the cable.
             let gone = |id: &String| s.outputs.iter().all(|d| d.id != *id);
-            let shown = own.output.clone();
-            let shown = shown.filter(|id| s.auto_output.is_none() || !gone(id));
-            let mut output = shown.clone();
-            picker(
+            let output = own.output.clone();
+            let mut output = output.filter(|id| s.auto_output.is_none() || !gone(id));
+            let picked = picker(
                 ui,
                 tr!("Output"),
                 tr!("The virtual cable that other programs take the sound from."),
@@ -742,7 +741,8 @@ impl Window {
                 &s.outputs,
                 s.auto_output.as_deref(),
             );
-            if output != shown {
+            // Any click counts, even on what is already shown: it makes us forget the lost output.
+            if picked {
                 own.output = output;
             }
             if let Some(name) = virtual_mic {
@@ -1396,6 +1396,7 @@ fn short_name(name: &str) -> &str {
     }
 }
 
+/// `true` if the person has just clicked a line of the list.
 fn picker(
     ui: &mut egui::Ui,
     label: &str,
@@ -1403,7 +1404,8 @@ fn picker(
     selected: &mut Option<String>,
     devices: &[DeviceInfo],
     auto: Option<&str>,
-) {
+) -> bool {
+    let mut picked = false;
     let current = match selected {
         None => auto.map_or(tr!("Not found"), short_name),
         Some(id) => devices
@@ -1419,14 +1421,17 @@ fn picker(
                 .truncate()
                 .selected_text(current)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(selected, None, tr!("Choose automatically"));
+                    let auto = tr!("Choose automatically");
+                    picked |= ui.selectable_value(selected, None, auto).clicked();
                     for d in devices {
-                        ui.selectable_value(selected, Some(d.id.clone()), &d.name);
+                        let id = Some(d.id.clone());
+                        picked |= ui.selectable_value(selected, id, &d.name).clicked();
                     }
                 });
         });
     });
     explain(ui, &line.response, tip);
+    picked
 }
 
 fn start(program: &str, argument: &str) -> io::Result<()> {
@@ -1651,6 +1656,15 @@ mod tests {
         hands.act(vec![]);
         assert!(hands.find("Disconnected").is_none());
         assert!(hands.find("VB-Audio Virtual Cable").is_some());
+
+        let left = egui::PointerButton::Primary;
+        hands.click("VB-Audio Virtual Cable", left);
+        assert_eq!(hands.window.settings.output.as_deref(), Some("removed"));
+        hands.click("Choose automatically", left);
+        assert_eq!(
+            hands.window.settings.output, None,
+            "the lost one is forgotten"
+        );
     }
 
     #[test]
