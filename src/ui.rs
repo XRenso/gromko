@@ -250,7 +250,7 @@ impl Window {
         };
         let level = loudness(stats.map_or(0.0, |s| s.peak_out));
         let on = s.sound_on;
-        let no_output = s.auto_output.is_none() && self.settings.output.is_none();
+        let no_output = !self.has_output();
         ui.vertical_centered(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             let (rect, response) =
@@ -296,7 +296,7 @@ impl Window {
             ui.add(egui::Label::new(RichText::new(error).color(RED)).truncate())
                 .on_hover_text(error);
         }
-        let found = self.state.auto_output.is_some() || self.settings.output.is_some();
+        let found = self.has_output();
         let stage = self.cable.lock().map(|s| s.clone()).unwrap_or_default();
         match stage {
             // Only one end of the cable is there: the other one is turned off in Windows.
@@ -368,6 +368,12 @@ impl Window {
         });
     }
 
+    /// Is there a cable, or is the chosen output connected?
+    fn has_output(&self) -> bool {
+        let chosen = self.settings.output.as_ref();
+        self.state.auto_output.is_some() || self.state.outputs.iter().any(|d| Some(&d.id) == chosen)
+    }
+
     /// What other programs call the virtual microphone.
     fn virtual_mic(&self) -> Option<&str> {
         let mic = self
@@ -389,7 +395,7 @@ impl Window {
                 ui.label(hint.color(MUTED));
             }
         });
-        let has_output = self.state.auto_output.is_some() || self.settings.output.is_some();
+        let has_output = self.has_output();
         let s = &mut self.settings;
         // While the sound goes nowhere, it is too early to tune the voice.
         let offer = has_output && s.profiles.iter().all(|p| p.name != MY_VOICE);
@@ -1575,6 +1581,20 @@ mod tests {
         for text in ["Update", "Installed", "Go back", "23.12.2026"] {
             assert!(hands.find(text).is_some(), "not on the page: {text}");
         }
+    }
+
+    #[test]
+    fn removed_cable_can_be_installed_again() {
+        let mut hands = Hands::new();
+        hands.window.settings.output = Some("removed".into());
+        hands.act(vec![]);
+        assert!(hands.find("Install VB-CABLE").is_some());
+        hands.window.state.outputs = vec![crate::engine::DeviceInfo {
+            id: "removed".into(),
+            name: "Back again".into(),
+        }];
+        hands.act(vec![]);
+        assert!(hands.find("Install VB-CABLE").is_none());
     }
 
     #[test]

@@ -160,8 +160,7 @@ impl App {
     }
 
     fn set_monitor(&mut self, on: bool) {
-        let output = self.settings.output.clone();
-        let output = output.or(self.devices.auto_output().map(|d| d.id.clone()));
+        let output = self.output();
         let device = self.settings.monitor.clone();
         let device = device.or(self.devices.auto_monitor().map(|d| d.id.clone()));
         let was = std::mem::replace(&mut self.monitor, false);
@@ -297,7 +296,7 @@ impl App {
     /// There was no cable, or we took the wrong microphone: check if the right one is here now.
     fn look_for_devices(&mut self) {
         let Some(engine) = &self.engine else { return };
-        let no_output = !engine.has_output() && self.settings.output.is_none();
+        let no_output = !engine.has_output();
         let settling = self.settings.input.is_none() && self.born.elapsed() < SETTLE;
         if self.calibration.is_none()
             && (no_output || settling)
@@ -310,7 +309,7 @@ impl App {
                     .devices
                     .auto_input()
                     .is_some_and(|d| Some(&d.id) != self.input.as_ref());
-            if better || (no_output && self.devices.auto_output().is_some()) {
+            if better || (no_output && self.output().is_some()) {
                 self.start();
             }
         }
@@ -332,6 +331,12 @@ impl App {
         }
     }
 
+    /// Where the sound goes: the id of the device.
+    fn output(&self) -> Option<String> {
+        let chosen = self.settings.output.as_deref();
+        self.devices.output(chosen).map(|d| d.id.clone())
+    }
+
     fn start(&mut self) {
         self.last_try = Some(Instant::now());
         self.engine = None; // release the devices first
@@ -340,10 +345,7 @@ impl App {
             .input
             .clone()
             .or(self.devices.auto_input().map(|d| d.id.clone()));
-        let output = s
-            .output
-            .clone()
-            .or(self.devices.auto_output().map(|d| d.id.clone()));
+        let output = self.output();
         self.input.clone_from(&input);
         let result = input
             .ok_or_else(|| anyhow::anyhow!(tr!("no microphone found")))

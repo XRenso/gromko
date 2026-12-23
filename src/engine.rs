@@ -106,6 +106,14 @@ impl Devices {
             .iter()
             .find(|d| d.name.contains("VB-Audio Virtual Cable") && !d.name.contains("16 Ch"))
     }
+
+    /// The chosen output, or the cable if the chosen one is gone: a reinstalled cable gets a new id.
+    pub fn output(&self, chosen: Option<&str>) -> Option<&DeviceInfo> {
+        self.outputs
+            .iter()
+            .find(|d| Some(&*d.id) == chosen)
+            .or_else(|| self.auto_output())
+    }
 }
 
 pub struct EngineConfig {
@@ -625,6 +633,8 @@ mod tests {
             assert_eq!(devices.auto_input().unwrap().name, "Микрофон (USB Mic)");
             assert_eq!(devices.auto_monitor().unwrap().name, "Наушники");
             assert_eq!(devices.auto_output().unwrap().name, name);
+            assert_eq!(devices.output(Some("Наушники")).unwrap().name, "Наушники");
+            assert_eq!(devices.output(Some("old cable")).unwrap().name, name);
         }
         // The microphone is not here yet: the cable must not replace it.
         let devices = Devices {
@@ -634,6 +644,7 @@ mod tests {
             default_output: None,
         };
         assert_eq!(devices.auto_input(), None);
+        assert_eq!(devices.output(Some("old cable")), None);
     }
 
     /// Returns (glitches, average queue length in ms) for `minutes` minutes.
