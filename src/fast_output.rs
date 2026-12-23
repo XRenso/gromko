@@ -1,6 +1,7 @@
-//! Выход с коротким периодом Windows. cpal умеет только обычные 10 мс и держит буфер полным,
-//! это ~40 мс задержки. VB-CABLE разрешает период от 2,7 мс, но просить его надо напрямую.
+//! Output with a short Windows period. cpal can only do the normal 10 ms and keeps the buffer full,
+//! which is ~40 ms of latency. VB-CABLE allows a period from 2.7 ms, but we must ask for it directly.
 
+use crate::lang::tr;
 use anyhow::{Context, Result, anyhow, ensure};
 use std::{
     sync::{
@@ -31,14 +32,14 @@ use windows::{
     core::{HSTRING, w},
 };
 
-/// Какой период просим, в секундах. Устройство может дать только больше.
+/// The period we ask for, in seconds. The device may only give a longer one.
 const PERIOD: f32 = 0.0027;
 
-/// Заполняет порцию звука. Второй аргумент: через сколько мс она прозвучит.
+/// Fills a portion of sound. The second argument: in how many ms it will play.
 pub type Fill = Box<dyn FnMut(&mut [f32], f32) + Send>;
 pub type Failed = Box<dyn FnOnce(String) + Send>;
 
-/// Работает, пока существует.
+/// Works while it exists.
 pub struct FastOutput {
     start: Option<Sender<(Fill, Failed)>>,
     stop: Arc<AtomicBool>,
@@ -46,14 +47,14 @@ pub struct FastOutput {
 }
 
 impl FastOutput {
-    /// Ошибка значит, что устройство так не умеет: тогда нужен обычный выход.
+    /// An error means that the device cannot do this: use the normal output then.
     pub fn open(id: &str, sample_rate: u32, channels: usize) -> Result<Self> {
         let id = id.strip_prefix("wasapi:").unwrap_or(id).to_owned();
         let stop = Arc::new(AtomicBool::new(false));
         let (start, started) = channel();
         let (report, ready) = channel();
         let flag = stop.clone();
-        // Объекты Windows живут и умирают в одном потоке.
+        // Windows objects live and die in one thread.
         let thread = std::thread::spawn(move || match Client::open(&id, sample_rate, channels) {
             Ok(client) => {
                 let _ = report.send(Ok(()));
@@ -61,7 +62,7 @@ impl FastOutput {
             }
             Err(e) => _ = report.send(Err(e)),
         });
-        ready.recv().context("поток выхода не запустился")??;
+        ready.recv().context("the output thread did not start")??;
         Ok(Self {
             start: Some(start),
             stop,
@@ -94,7 +95,7 @@ struct Client {
     channels: usize,
     sample_rate: u32,
     size: u32,
-    /// Задержка самой Windows после буфера.
+    /// The latency of Windows itself after the buffer.
     system_ms: f32,
 }
 
@@ -126,13 +127,13 @@ impl Client {
                 is_float(format)
                     && f.nSamplesPerSec == sample_rate
                     && usize::from(f.nChannels) == channels,
-                "неподходящий формат выхода"
+                "unsupported output format"
             );
             let (mut normal, mut step, mut min, mut max) = (0, 0, 0, 0);
             client.GetSharedModeEnginePeriod(format, &mut normal, &mut step, &mut min, &mut max)?;
             let wanted = (PERIOD * sample_rate as f32) as u32;
             let period = wanted.next_multiple_of(step.max(1)).max(min);
-            ensure!(period < normal, "короткий период не поддерживается");
+            ensure!(period < normal, "short period is not supported");
             client.InitializeSharedAudioStream(
                 AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
                 period,
@@ -151,7 +152,7 @@ impl Client {
                 sample_rate,
             };
             ready.client.SetEventHandle(event)?;
-            // Больше двух периодов в буфере держать незачем.
+            // There is no point in keeping more than two periods in the buffer.
             ready.size = ready.size.min(period * 2);
             Ok(ready)
         }
@@ -159,10 +160,10 @@ impl Client {
 
     fn serve(self, started: &Receiver<(Fill, Failed)>, stop: &AtomicBool) {
         let Ok((mut fill, failed)) = started.recv() else {
-            return; // передумали
+            return; // no longer needed
         };
         unsafe {
-            // Не вышло: звук идёт дальше, просто с обычным приоритетом.
+            // It failed: the sound goes on, only with normal priority.
             let _ = AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut 0);
         }
         if let Err(e) = self.run(&mut fill, stop) {
@@ -177,7 +178,7 @@ impl Client {
             self.client.Start()?;
             while !stop.load(Relaxed) {
                 if WaitForSingleObject(self.event, 1000) != WAIT_OBJECT_0 {
-                    return Err(anyhow!("выход не отвечает"));
+                    return Err(anyhow!(tr!("the output does not respond")));
                 }
                 let free = self.size.saturating_sub(self.client.GetCurrentPadding()?);
                 if free == 0 {

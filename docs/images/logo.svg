@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="160" height="160" role="img" aria-label="Gromko slime">
+  <rect x="4" y="7" width="56" height="51" rx="13" fill="#4cc764"/>
+  <g fill="#15301d">
+    <rect x="15" y="20" width="11" height="11" rx="3"/>
+    <rect x="38" y="20" width="11" height="11" rx="3"/>
+    <rect x="21" y="38" width="22" height="12" rx="4"/>
+  </g>
+</svg>

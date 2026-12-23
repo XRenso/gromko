@@ -1,4 +1,4 @@
-//! Рисует значок `gromko.exe` и вкладывает его в программу.
+//! Draws the `gromko.exe` icon and puts it into the program.
 
 #[path = "src/icon.rs"]
 mod icon;
@@ -18,13 +18,13 @@ fn main() {
         .unwrap();
 }
 
-/// Файл .ico с картинками без сжатия.
+/// An .ico file with uncompressed images.
 fn ico() -> Vec<u8> {
     let images = SIZES.map(|size| (size, bitmap(size)));
     let mut file = vec![0, 0, 1, 0, images.len() as u8, 0];
     let mut offset = 6 + 16 * images.len();
     for (size, data) in &images {
-        // 256 записывают нулём.
+        // 256 is written as zero.
         file.extend([*size as u8, *size as u8, 0, 0, 1, 0, 32, 0]);
         file.extend((data.len() as u32).to_le_bytes());
         file.extend((offset as u32).to_le_bytes());
@@ -36,7 +36,7 @@ fn ico() -> Vec<u8> {
 
 fn bitmap(size: u32) -> Vec<u8> {
     let mut data = vec![];
-    // Высота вдвое больше: так требует формат, вторая половина под маску.
+    // The format wants double height: the second half is for the mask.
     for v in [40, size, size * 2, 1 | 32 << 16, 0, 0, 0, 0, 0, 0] {
         data.extend(v.to_le_bytes());
     }
@@ -46,7 +46,7 @@ fn bitmap(size: u32) -> Vec<u8> {
             data.extend([p[2], p[1], p[0], p[3]]);
         }
     }
-    // Маска не нужна, прозрачность уже в картинке.
+    // No mask needed, the image already has transparency.
     data.resize(data.len() + (size.div_ceil(32) * 4 * size) as usize, 0);
     data
 }

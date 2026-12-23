@@ -1,4 +1,4 @@
-//! Сколько процессора ест обработка: `cargo run --release --example bench`
+//! How much processor time the sound processing takes: `cargo run --release --example bench`
 use gromko::dsp::{Chain, DspParams, FRAME};
 use std::time::Instant;
 
@@ -19,8 +19,8 @@ fn main() {
     let avg = times.iter().sum::<f64>() / times.len() as f64;
     times.sort_by(f64::total_cmp);
     println!(
-        "кадр 10 мс: в среднем {avg:.0} мкс, 99% быстрее {:.0} мкс",
+        "10 ms frame: average {avg:.0} us, 99% are faster than {:.0} us",
         times[times.len() * 99 / 100]
     );
-    println!("нагрузка: {:.2}% одного ядра", avg / 10_000.0 * 100.0);
+    println!("load: {:.2}% of one core", avg / 10_000.0 * 100.0);
 }

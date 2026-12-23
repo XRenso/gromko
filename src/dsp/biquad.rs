@@ -1,7 +1,7 @@
 use super::SAMPLE_RATE;
 use std::f32::consts::{FRAC_1_SQRT_2, TAU};
 
-/// Фильтр второго порядка (формулы RBJ Audio EQ Cookbook).
+/// Second order filter (formulas from the RBJ Audio EQ Cookbook).
 #[derive(Clone, Copy)]
 pub struct Biquad {
     b: [f32; 3],
@@ -25,7 +25,7 @@ impl Biquad {
         y
     }
 
-    // Настройка меняет только коэффициенты: состояние остаётся, поэтому ползунки не щёлкают.
+    // Tuning changes only the coefficients. The state stays, so sliders do not click.
 
     pub fn set_low_pass(&mut self, freq: f32) {
         let (cos, alpha) = Self::prewarp(freq, FRAC_1_SQRT_2);
@@ -54,7 +54,7 @@ impl Biquad {
         );
     }
 
-    /// Поднимает или опускает всё ниже `freq`.
+    /// Raises or lowers everything below `freq`.
     pub fn set_low_shelf(&mut self, freq: f32, gain_db: f32) {
         let (cos, alpha) = Self::prewarp(freq, FRAC_1_SQRT_2);
         let a = 10f32.powf(gain_db / 40.0);
@@ -84,7 +84,7 @@ impl Biquad {
     }
 }
 
-/// Полоса с крутыми краями, чтобы мерить громкость только в ней.
+/// A band with steep edges, to measure the loudness only inside it.
 pub struct BandPass([Biquad; 4]);
 
 impl BandPass {

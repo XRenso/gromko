@@ -2,7 +2,7 @@
 
 use gromko::{tray, ui, update};
 
-/// `--start` сразу включает звук, `--tray` прячет окно. Вместе удобны для автозагрузки.
+/// `--start` turns the sound on at once, `--tray` hides the window. Autostart uses both.
 fn main() -> anyhow::Result<()> {
     let has = |flag| std::env::args().any(|a| a == flag);
     if has(tray::WINDOW_FLAG) {

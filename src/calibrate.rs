@@ -1,26 +1,27 @@
-//! Автонастройка: сравнивает голос с усреднённой человеческой речью и подбирает ручки качества.
+//! Calibration: compares the voice with average human speech and sets the quality knobs.
 
 use crate::{
     capture::Pair,
     dsp::{BandPass, Chain, DspParams, Effects, FRAME, Frame, VoiceParams},
+    lang::tr,
 };
 use anyhow::{Result, bail};
 
-/// Насколько полоса тише середины (300-1000 Гц) в средней речи, дБ. По таблице
-/// долговременного спектра речи (Byrne и др., 1994): у разных языков он почти одинаков.
+/// How much quieter a band is than the middle (300-1000 Hz) in average speech, dB. From the table of
+/// the long-term speech spectrum (Byrne et al., 1994): it is almost the same in all languages.
 const BASS_DB: f32 = -2.3;
 const CLARITY_DB: f32 = -15.2;
 const HISS_DB: f32 = -19.1;
-/// В голосовом чате разборчивость важнее точности.
+/// In a voice chat clear words matter more than accuracy.
 const EXTRA_CLARITY_DB: f32 = 2.0;
-/// Исправляем не всю разницу: у голоса есть свой характер.
+/// We correct only a part of the difference: a voice has its own character.
 const PART: f32 = 0.7;
-/// Громкость речи на выходе.
+/// Speech loudness at the output.
 const LOUDNESS_DB: f32 = -20.0;
 
 pub struct Tuned {
     pub voice: VoiceParams,
-    /// Что получилось, простыми словами.
+    /// The result in simple words.
     pub notes: Vec<String>,
 }
 
@@ -34,7 +35,7 @@ fn frame_levels(samples: &[f32]) -> Vec<f32> {
     frames.iter().map(|f| db(power(f))).collect()
 }
 
-/// Уровень, тише которого доля `part` кадров.
+/// The level that a `part` of the frames is quieter than.
 fn percentile(levels: &[f32], part: f32) -> f32 {
     let mut sorted = levels.to_vec();
     sorted.sort_by(f32::total_cmp);
@@ -45,7 +46,7 @@ fn percentile(levels: &[f32], part: f32) -> f32 {
         .unwrap_or(-100.0)
 }
 
-/// Человек читает фразу. Паузы в записи не мешают.
+/// A person reads a phrase. Pauses in the recording do no harm.
 pub fn tune(speech: &[Pair]) -> Result<Tuned> {
     let raw: Vec<f32> = speech.iter().map(|p| p[0]).collect();
     let clean: Vec<f32> = speech.iter().map(|p| p[1]).collect();
@@ -54,7 +55,9 @@ pub fn tune(speech: &[Pair]) -> Result<Tuned> {
     let is_speech = |level: f32| level > (loud - 25.0).max(-55.0);
     let spoken: Vec<f32> = levels.iter().copied().filter(|l| is_speech(*l)).collect();
     if loud < -50.0 || spoken.len() < 100 {
-        bail!("Почти не слышно голоса. Проверь микрофон в настройках и скажи фразу ещё раз.");
+        bail!(tr!(
+            "Your voice is almost silent. Check the microphone in the settings and say the phrase again."
+        ));
     }
 
     let mut bands = [
@@ -79,7 +82,7 @@ pub fn tune(speech: &[Pair]) -> Result<Tuned> {
     let bass_db = half((BASS_DB - (bass - middle)).clamp(-9.0, 6.0) * PART);
     let missing = CLARITY_DB + EXTRA_CLARITY_DB - (clarity - middle);
     let clarity_db = half(missing.clamp(-6.0, 7.0) * PART);
-    // Подъём чёткости цепляет и шипящие.
+    // More clarity also lifts the hissing sounds.
     let extra_hiss = (hiss - middle) + clarity_db * 0.5 - HISS_DB;
     let step = |v: f32| (v * 20.0).round() / 20.0;
     let spread = loud - percentile(&spoken, 0.3);
@@ -98,18 +101,18 @@ pub fn tune(speech: &[Pair]) -> Result<Tuned> {
             notes.push(text.to_owned());
         }
     };
-    note(bass_db >= 1.0, "Голосу не хватало баса, добавил");
-    note(bass_db <= -1.0, "Убрал лишний бас и гул");
-    note(clarity_db >= 1.0, "Сделал слова разборчивее");
-    note(clarity_db <= -1.0, "Смягчил резкость");
-    note(voice.soften >= 0.15, "Смягчил «с» и «ш»");
-    note(true, "Выровнял тихие и громкие слова");
+    note(bass_db >= 1.0, tr!("Your voice lacked bass, added some"));
+    note(bass_db <= -1.0, tr!("Removed extra bass and boom"));
+    note(clarity_db >= 1.0, tr!("Made the words clearer"));
+    note(clarity_db <= -1.0, tr!("Softened the harshness"));
+    note(voice.soften >= 0.15, tr!("Softened \"s\" and \"sh\""));
+    note(true, tr!("Evened out quiet and loud words"));
     let clipped = raw.iter().filter(|x| x.abs() > 0.985).count();
     note(
         clipped * 2000 > raw.len(),
-        "Микрофон перегружается: отодвинься или убавь его громкость в Windows",
+        tr!("The microphone is overloaded: move back or lower its volume in Windows"),
     );
-    // Фон слышно там, где после шумодава тишина. Если пауз не было, судить не по чему.
+    // Noise is heard where there is silence after the denoiser. Without pauses we cannot judge.
     let raw_levels = frame_levels(&raw);
     let pauses = raw_levels.iter().zip(&levels);
     let noise: Vec<f32> = pauses
@@ -119,12 +122,12 @@ pub fn tune(speech: &[Pair]) -> Result<Tuned> {
     let gap = percentile(&raw_levels, 0.9) - percentile(&noise, 0.5);
     note(
         noise.len() >= 20 && gap < 20.0,
-        "Вокруг шумно: поставь микрофон ближе ко рту",
+        tr!("It is noisy around: put the microphone closer to your mouth"),
     );
     Ok(Tuned { voice, notes })
 }
 
-/// Громкость речи после эффектов, по громкой четверти кадров.
+/// Speech loudness after the effects, by the loudest quarter of frames.
 fn loudness(clean: &[f32], voice: VoiceParams) -> Result<f32> {
     let mut chain = Chain::effects_only(&DspParams {
         effects_on: true,
@@ -147,7 +150,7 @@ fn loudness(clean: &[f32], voice: VoiceParams) -> Result<f32> {
 mod tests {
     use super::*;
 
-    /// Шум, похожий на речь: слоги по 200 мс, `tilt` от 0 (звонко) до 1 (глухо).
+    /// Noise that looks like speech: 200 ms syllables, `tilt` from 0 (bright) to 1 (dull).
     fn speech(seconds: usize, tilt: f32, gain: f32) -> Vec<Pair> {
         let (mut low, mut lower, mut seed) = (0.0f32, 0.0f32, 7u32);
         (0..seconds * 48_000)
@@ -156,7 +159,7 @@ mod tests {
                 seed ^= seed >> 17;
                 seed ^= seed << 5;
                 let white = seed as f32 / u32::MAX as f32 * 2.0 - 1.0;
-                // Как у голоса: чем выше, тем тише, и довольно круто.
+                // Like a voice: the higher, the quieter, and quite steeply.
                 low += (white - low) * 0.05;
                 lower += (low - lower) * 0.1;
                 let syllable = if (i / 9600) % 3 == 2 { 0.0 } else { 1.0 };
@@ -186,7 +189,7 @@ mod tests {
             let voice = tune(&speech(3, 0.5, gain)).unwrap().voice;
             let clean: Vec<f32> = speech(3, 0.5, gain).iter().map(|p| p[1]).collect();
             let level = loudness(&clean, voice).unwrap();
-            assert!((level - LOUDNESS_DB).abs() < 2.0, "{gain}: {level:.1} дБ");
+            assert!((level - LOUDNESS_DB).abs() < 2.0, "{gain}: {level:.1} dB");
         }
     }
 

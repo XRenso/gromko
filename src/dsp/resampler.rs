@@ -1,7 +1,7 @@
-/// Потоковый ресемплер (кубическая интерполяция Эрмита), для голоса хватает с запасом.
+/// A streaming resampler (cubic Hermite interpolation), more than enough for a voice.
 ///
-/// `step`: сколько входных отсчётов приходится на один выходной. Его можно менять на ходу,
-/// этим движок подстраивается под разный ход часов у двух устройств.
+/// `step`: how many input samples make one output sample. It can change at run time. The engine
+/// uses this to correct the clock difference between two devices.
 #[derive(Default)]
 pub struct Resampler {
     h: [f32; 4],
@@ -9,7 +9,7 @@ pub struct Resampler {
 }
 
 impl Resampler {
-    /// Подаёт один входной отсчёт и отдаёт получившиеся выходные.
+    /// Takes one input sample and gives the output samples it makes.
     pub fn push(&mut self, x: f32, step: f32, mut out: impl FnMut(f32)) {
         self.shift(x);
         while self.pos < 1.0 {
@@ -19,7 +19,7 @@ impl Resampler {
         self.pos -= 1.0;
     }
 
-    /// Берёт один выходной отсчёт, забирая входные через `next` по мере надобности.
+    /// Gives one output sample and takes input samples through `next` as needed.
     pub fn pull(&mut self, step: f32, mut next: impl FnMut() -> f32) -> f32 {
         self.pos += step;
         while self.pos >= 1.0 {
@@ -84,7 +84,7 @@ mod tests {
         for out in [pushed, pulled] {
             assert!(out.len().abs_diff(48_000) <= 2);
             let crossings = out.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count();
-            assert!(crossings.abs_diff(1000) <= 2, "{crossings} Гц");
+            assert!(crossings.abs_diff(1000) <= 2, "{crossings} Hz");
             let rms = (out.iter().map(|x| x * x).sum::<f32>() / out.len() as f32).sqrt();
             assert!((rms - 0.707).abs() < 0.01);
         }

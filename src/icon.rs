@@ -1,11 +1,11 @@
-//! Слизень Gromko: зелёный, когда звук идёт, серый, когда выключен.
-//! Этот же файл подключает `build.rs`, чтобы нарисовать значок программы.
+//! The Gromko slime: green when the sound runs, grey when it is off.
+//! `build.rs` uses this file too, to draw the program icon.
 
 const BODY: [f32; 3] = [76.0, 199.0, 100.0];
 const ASLEEP: [f32; 3] = [122.0, 122.0, 132.0];
 const FACE: [f32; 3] = [21.0, 48.0, 29.0];
 
-/// Скруглённый прямоугольник на поле 64×64: x, y, ширина, высота, радиус.
+/// A rounded rectangle on a 64×64 field: x, y, width, height, radius.
 pub type Shape = [f32; 5];
 pub const SLIME: Shape = [4.0, 7.0, 56.0, 51.0, 13.0];
 pub const EYES_AND_MOUTH: [Shape; 3] = [
@@ -20,9 +20,9 @@ fn inside([left, top, w, h, r]: Shape, x: f32, y: f32) -> bool {
     dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) <= r
 }
 
-/// Квадратная картинка RGBA, строки сверху вниз.
+/// A square RGBA image, rows from top to bottom.
 pub fn draw(size: u32, active: bool) -> Vec<u8> {
-    /// Точек на сторону пикселя: края выходят гладкими.
+    /// Points per pixel side: this makes the edges smooth.
     const FINE: u32 = 8;
     let body = if active { BODY } else { ASLEEP };
     let mut rgba = Vec::with_capacity((size * size * 4) as usize);

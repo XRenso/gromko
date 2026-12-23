@@ -1,6 +1,6 @@
 use super::{DspParams, Frame, Processor, SAMPLE_RATE};
 
-/// Кольцевая задержка.
+/// A circular delay.
 struct Delay {
     line: Box<[f32]>,
     at: usize,
@@ -19,18 +19,18 @@ impl Delay {
     }
 
     fn write(&mut self, x: f32) {
-        // Затухающий хвост не должен превращаться в сверхмалые числа: они тормозят процессор.
+        // A fading tail must not turn into denormal numbers: they slow the processor down.
         self.line[self.at] = if x.abs() < 1e-15 { 0.0 } else { x };
         self.at = (self.at + 1) % self.line.len();
     }
 }
 
-/// Эхо и комната. Стоят после «старого микрофона»: отражения слышит комната, а не он.
+/// Echo and room. They stand after the "old microphone": the room hears the reflections, not it.
 pub struct Space {
     echo: f32,
     room: f32,
     repeat: Delay,
-    /// Глушит верх каждого повтора, как в жизни.
+    /// Dulls the top of every repeat, as in real life.
     repeat_low: f32,
     combs: [(Delay, f32); 6],
     diffusers: [Delay; 2],
@@ -44,7 +44,7 @@ impl Space {
             room: 0.0,
             repeat: ms(260.0),
             repeat_low: 0.0,
-            // Длины без общих делителей, иначе комната звенит.
+            // Lengths without common divisors, or the room rings.
             combs: [25.3, 26.9, 29.0, 30.7, 32.2, 33.8].map(|t| (ms(t), 0.0)),
             diffusers: [12.6, 10.0].map(ms),
         }
@@ -99,7 +99,7 @@ impl Processor for Space {
 mod tests {
     use super::super::{Chain, FRAME, VoiceParams, test_util::*};
 
-    /// Громкость хвоста через `ms` после короткого звука.
+    /// Loudness of the tail `ms` after a short sound.
     fn tail(voice: VoiceParams, ms: usize) -> f32 {
         let mut chain = Chain::new(&only(voice)).unwrap();
         for mut f in sine(500.0, 0.5, 5) {

@@ -14,24 +14,24 @@ impl Default for LevelParams {
     }
 }
 
-/// Средняя громкость речи, к которой приводим любой микрофон.
+/// The average speech loudness that every microphone is brought to.
 const TARGET_DB: f32 = -23.0;
 const MIN_GAIN_DB: f32 = -12.0;
 const MAX_GAIN_DB: f32 = 40.0;
-/// Пока голоса не было: лучше чуть громко, чем шумодав примет тихий голос за шум.
+/// Before any voice: a bit loud is better than a quiet voice that the denoiser takes for noise.
 const START_GAIN_DB: f32 = 15.0;
-/// Сколько кадров речи помним: около двух секунд.
+/// How many frames of speech to remember: about two seconds.
 const MEMORY: f32 = 200.0;
 
-/// Автогромкость. Стоит до шумодава: тихий голос он глушит почти полностью.
+/// Auto volume. Stands before the denoiser, which suppresses a quiet voice almost completely.
 ///
-/// Громкость меряем только там, где RNNoise слышит речь, поэтому клавиатура её не сбивает.
+/// Measures the loudness only where RNNoise hears speech, so the keyboard does not confuse it.
 pub struct Level {
     params: LevelParams,
     voice: Box<DenoiseState<'static>>,
     level_db: f32,
     heard: f32,
-    /// Уровень фона: сразу падает до самого тихого кадра и медленно ползёт вверх.
+    /// Noise level: falls at once to the quietest frame and slowly creeps up.
     floor_db: f32,
     gain: f32,
 }
@@ -48,10 +48,10 @@ impl Level {
         }
     }
 
-    /// Учитывает кадр речи. Первые кадры весят больше, чтобы подстроиться с первого слова.
+    /// Counts a frame of speech. The first frames weigh more, to adapt from the first word.
     fn hear(&mut self, frame_db: f32) {
         self.heard = (self.heard + 1.0).min(MEMORY);
-        // Среднее в децибелах: редкий громкий удар его почти не сдвигает.
+        // An average in decibels: a rare loud knock hardly moves it.
         self.level_db += (frame_db - self.level_db) / self.heard.max(5.0);
     }
 
@@ -88,11 +88,11 @@ impl Processor for Level {
         let rms = (frame.iter().map(|x| x * x).sum::<f32>() / FRAME as f32).sqrt();
         let frame_db = 20.0 * rms.max(1e-4).log10();
         self.floor_db = frame_db.min(self.floor_db + 0.02);
-        // Ровное шипение RNNoise иногда принимает за речь, поэтому речь должна быть громче фона.
+        // RNNoise sometimes takes steady hiss for speech, so speech must be louder than the noise.
         if speech > 0.7 && frame_db > self.floor_db + 10.0 {
             self.hear(frame_db);
         }
-        // Плавно внутри кадра, иначе на стыках щёлкает.
+        // Smooth inside the frame, or the joins click.
         let step = (self.target_gain() - self.gain) * 0.2 / FRAME as f32;
         for x in frame {
             self.gain += step;
@@ -105,7 +105,7 @@ fn db(v: f32) -> f32 {
     10f32.powf(v / 20.0)
 }
 
-/// До 0,7 не трогает, выше плавно прижимает к единице.
+/// Leaves values up to 0.7 alone and presses larger ones smoothly towards one.
 pub(super) fn soft_limit(x: f32) -> f32 {
     const KNEE: f32 = 0.7;
     let over = x.abs() - KNEE;
@@ -129,7 +129,7 @@ mod tests {
             let result = voice_db + 20.0 * level.target_gain().log10();
             assert!(
                 (result - TARGET_DB).abs() < 1.0,
-                "{voice_db} → {result:.1} дБ"
+                "{voice_db} → {result:.1} dB"
             );
         }
     }

@@ -1,10 +1,11 @@
-//! Микрофон → обработка → выход. Окно общается с аудиопотоком только через очередь команд
-//! и атомарные счётчики, поэтому подвисший интерфейс не рвёт звук.
+//! Microphone → processing → output. The window talks to the audio thread only through a command
+//! queue and atomic counters, so a frozen interface does not break the sound.
 
 use crate::{
     capture::Pair,
     dsp::{Chain, DspParams, FRAME, Resampler, SAMPLE_RATE},
     fast_output::FastOutput,
+    lang::tr,
 };
 use anyhow::{Context, Result, anyhow};
 use cpal::{
@@ -35,7 +36,7 @@ pub struct Devices {
     default_output: Option<String>,
 }
 
-/// Программные устройства: звук в них не слышит ни микрофон, ни человек.
+/// Software devices: neither a microphone nor a person hears the sound in them.
 fn is_virtual(device: &DeviceInfo) -> bool {
     [
         "NVIDIA Broadcast",
@@ -50,7 +51,7 @@ fn is_virtual(device: &DeviceInfo) -> bool {
 
 fn info(device: &Device) -> Option<DeviceInfo> {
     let desc = device.description().ok()?;
-    // У Windows полное имя («Микрофон (USB Mic)») лежит в extended, если оно есть.
+    // On Windows the full name ("Microphone (USB Mic)") is in `extended`, if there is one.
     let name = desc
         .extended()
         .find(|line| line.contains(desc.name()))
@@ -77,7 +78,7 @@ impl Devices {
         })
     }
 
-    /// Микрофон по умолчанию. Чужие виртуальные пропускаем, чтобы не давить шум дважды.
+    /// The default microphone. Skips virtual ones from other programs, so noise is not removed twice.
     pub fn auto_input(&self) -> Option<&DeviceInfo> {
         let default = self
             .inputs
@@ -86,11 +87,11 @@ impl Devices {
         default
             .filter(|d| !is_virtual(d))
             .or_else(|| self.inputs.iter().find(|d| !is_virtual(d)))
-            // Конец кабеля вместо микрофона замкнул бы звук сам на себя.
+            // A cable end instead of a microphone would loop the sound back into itself.
             .or(default.filter(|d| !d.name.contains("VB-Audio")))
     }
 
-    /// Наушники для «Слышать себя». Установщик кабеля любит делать себя выходом по умолчанию.
+    /// Headphones for "Hear myself". The cable installer likes to make itself the default output.
     pub fn auto_monitor(&self) -> Option<&DeviceInfo> {
         let real = || self.outputs.iter().filter(|d| !is_virtual(d));
         real()
@@ -98,9 +99,9 @@ impl Devices {
             .or_else(|| real().next())
     }
 
-    /// Только VB-CABLE: автоматически выводить микрофон в колонки нельзя, засвистит.
+    /// Only VB-CABLE: sending the microphone to speakers by default would make it howl.
     pub fn auto_output(&self) -> Option<&DeviceInfo> {
-        // Начало имени зависит от языка Windows: «CABLE Input» или «Динамики».
+        // The start of the name depends on the Windows language: "CABLE Input" or "Speakers".
         self.outputs
             .iter()
             .find(|d| d.name.contains("VB-Audio Virtual Cable") && !d.name.contains("16 Ch"))
@@ -109,7 +110,7 @@ impl Devices {
 
 pub struct EngineConfig {
     pub input: String,
-    /// `None`: обрабатывать, но никуда не выводить (хватает для записи «до/после»).
+    /// `None`: process the sound but play it nowhere.
     pub output: Option<String>,
     pub buffer_ms: f32,
     pub dsp: DspParams,
@@ -121,7 +122,7 @@ enum Command {
     Monitor(Option<Producer<f32>>),
 }
 
-/// f32 в атомарной обёртке.
+/// An f32 in an atomic wrapper.
 #[derive(Default)]
 struct Gauge(AtomicU32);
 
@@ -135,7 +136,7 @@ impl Gauge {
     fn smooth(&self, v: f32) {
         self.set(self.get() + (v - self.get()) * 0.05);
     }
-    /// Пик, который плавно опадает.
+    /// A peak that falls smoothly.
     fn peak(&self, v: f32) {
         self.set(v.max(self.get() * 0.9));
     }
@@ -163,7 +164,7 @@ impl Shared {
         }
     }
 
-    /// Первую секунду устройства разгоняются, эти сбои никто не услышит.
+    /// Devices warm up during the first second, nobody hears these glitches.
     fn glitch(&self, count: u32) {
         if self.started.get_or_init(Instant::now).elapsed() > Duration::from_secs(1) {
             self.glitches.fetch_add(count, Relaxed);
@@ -175,24 +176,24 @@ impl Shared {
 pub struct Stats {
     pub peak_in: f32,
     pub peak_out: f32,
-    /// Доля одного ядра, 0..1.
+    /// Part of one core, 0..1.
     pub load: f32,
-    /// Оценка от микрофона до выхода. `None`, если выхода нет.
+    /// Estimate from the microphone to the output. `None` if there is no output.
     pub latency_ms: Option<f32>,
-    /// Её части: микрофон, обработка, очередь, выход.
+    /// Its parts: microphone, processing, queue, output.
     pub latency_parts: [f32; 4],
     pub glitches: u32,
 }
 
-/// Работает, пока существует: `drop` останавливает звук.
+/// Works while it exists: `drop` stops the sound.
 pub struct Engine {
     _input: cpal::Stream,
     output: Option<Output>,
     commands: Producer<Command>,
     shared: Arc<Shared>,
-    /// Наушники для «Слышать себя» и их собственные счётчики.
+    /// Headphones for "Hear myself" and their own counters.
     monitor: Option<(Output, Arc<Shared>)>,
-    /// Старые очереди наушников: память освобождаем здесь, а не в аудиопотоке.
+    /// Old headphone queues: we free the memory here, not in the audio thread.
     used: Consumer<Producer<f32>>,
 }
 
@@ -205,12 +206,12 @@ impl Engine {
         let (mut output, sink) = match &config.output {
             Some(id) => {
                 let (stream, sink) = open_output(&find(id)?, config.buffer_ms, &shared)
-                    .context("не открывается выход")?;
+                    .context(tr!("cannot open the output"))?;
                 (Some(stream), Some(sink))
             }
             None => (None, None),
         };
-        let chain = Chain::new(&config.dsp).context("не загрузился шумодав")?;
+        let chain = Chain::new(&config.dsp).context(tr!("cannot load the denoiser"))?;
         let worker = Worker {
             chain,
             commands: commands_rx,
@@ -223,7 +224,7 @@ impl Engine {
             shared: shared.clone(),
         };
         let input = open_input(&find(&config.input)?, worker, &shared)
-            .context("не открывается микрофон")?;
+            .context(tr!("cannot open the microphone"))?;
 
         if let Some(output) = &mut output {
             output.play(&shared)?;
@@ -239,7 +240,7 @@ impl Engine {
         })
     }
 
-    /// `false`, если очередь занята: тогда надо повторить позже.
+    /// `false` if the queue is busy: try again later.
     pub fn set_params(&mut self, params: DspParams) -> bool {
         self.commands.push(Command::Params(params)).is_ok()
     }
@@ -248,7 +249,7 @@ impl Engine {
         self.commands.push(Command::Capture(target)).is_ok()
     }
 
-    /// Дублирует обработанный голос в наушники. `None` выключает.
+    /// Copies the processed voice to the headphones. `None` turns it off.
     pub fn set_monitor(&mut self, device: Option<&str>, buffer_ms: f32) -> Result<()> {
         while self.used.pop().is_ok() {}
         self.monitor = None;
@@ -263,7 +264,7 @@ impl Engine {
             None => None,
         };
         let sent = self.commands.push(Command::Monitor(sink));
-        sent.map_err(|_| anyhow!("звук занят, попробуй ещё раз"))
+        sent.map_err(|_| anyhow!(tr!("the sound is busy, try again")))
     }
 
     pub fn monitor_failure(&self) -> Option<String> {
@@ -275,7 +276,7 @@ impl Engine {
         self.output.is_some()
     }
 
-    /// Причина, по которой звук прервался (например, выдернули микрофон).
+    /// Why the sound stopped (for example, somebody unplugged the microphone).
     pub fn failure(&self) -> Option<String> {
         self.shared.failure.lock().ok()?.clone()
     }
@@ -302,10 +303,10 @@ impl Engine {
 fn find(id: &str) -> Result<Device> {
     let id = id
         .parse()
-        .map_err(|e| anyhow!("неверный идентификатор устройства: {e}"))?;
+        .map_err(|e| anyhow!(tr!("bad device id: {}", e)))?;
     cpal::default_host()
         .device_by_id(&id)
-        .context("устройство не найдено")
+        .context(tr!("device not found"))
 }
 
 fn on_error(shared: &Arc<Shared>) -> impl FnMut(cpal::Error) + Send + 'static {
@@ -314,13 +315,13 @@ fn on_error(shared: &Arc<Shared>) -> impl FnMut(cpal::Error) + Send + 'static {
         ErrorKind::Xrun => {
             shared.glitch(1);
         }
-        // Звук идёт дальше, просто с обычным приоритетом.
+        // The sound goes on, only with normal priority.
         ErrorKind::RealtimeDenied => {}
         _ => shared.fail(e.to_string()),
     }
 }
 
-/// Живёт в потоке микрофона: собирает кадры, обрабатывает, раздаёт дальше.
+/// Lives in the microphone thread: collects frames, processes them, passes them on.
 struct Worker {
     chain: Chain,
     commands: Consumer<Command>,
@@ -373,7 +374,7 @@ impl Worker {
             }
         }
         for sink in [&mut self.sink, &mut self.monitor].into_iter().flatten() {
-            // Полная очередь значит, что выход встал. Он сам отметит сбой, когда очнётся.
+            // A full queue means the output is stuck. It counts the glitch itself when it wakes up.
             let _ = sink.push_partial_slice(&self.frame);
         }
 
@@ -403,7 +404,7 @@ fn open_input(device: &Device, mut worker: Worker, shared: &Arc<Shared>) -> Resu
                 .shared
                 .input_ms
                 .smooth(ms(t.callback.saturating_duration_since(t.capture)));
-            // Сколько звука уже ждало, пока наберётся целый кадр.
+            // How much sound already waited while a whole frame was collected.
             worker
                 .shared
                 .frame_ms
@@ -441,7 +442,7 @@ impl Output {
     }
 }
 
-/// Раскладывает звук из очереди по каналам выхода.
+/// Spreads the sound from the queue over the output channels.
 struct Feed {
     player: Player,
     channels: usize,
@@ -501,15 +502,15 @@ fn ms(d: Duration) -> f32 {
     d.as_secs_f32() * 1000.0
 }
 
-/// На сколько растёт запас после каждого сбоя и до какого предела.
+/// How much the reserve grows after each glitch, and its limit.
 const GROW: f32 = 0.002 * SAMPLE_RATE as f32;
 const MAX_RESERVE: f32 = 0.025 * SAMPLE_RATE as f32;
 
-/// Добавка к запасу для обычных выходов с порциями по 10 мс.
+/// Extra reserve for normal outputs that take 10 ms portions.
 const SLIP: f32 = 0.007 * SAMPLE_RATE as f32;
 
-/// Выдаёт звук из очереди и держит её длину около цели. Часы микрофона и выхода идут
-/// чуть по-разному, без подстройки очередь за час игры опустела бы или разрослась.
+/// Plays sound from the queue and keeps the queue length near the target. The microphone and the
+/// output clocks differ a little: without correction the queue would run dry or grow in an hour.
 struct Player {
     queue: Consumer<f32>,
     resampler: Resampler,
@@ -537,13 +538,13 @@ impl Player {
         }
     }
 
-    /// Вызывается перед каждой порцией из `frames` отсчётов выхода.
+    /// Called before each portion of `frames` output samples.
     fn begin(&mut self, frames: usize) {
         let need = frames as f32 * self.base_step;
-        // Звук приходит кадрами, а забирают его порциями `need`. Целимся в среднюю длину, при
-        // которой перед приходом нового кадра остаётся ровно запас.
-        // Если порция сама почти с кадр, то при расхождении часов кадр раз в несколько секунд
-        // опаздывает на целую порцию, и нужен добавочный запас.
+        // Sound arrives in frames and leaves in portions of `need`. Aim for the average length at
+        // which exactly the reserve is left before a new frame arrives.
+        // If a portion is almost as long as a frame, then with different clocks a frame is late by
+        // a whole portion every few seconds, and we need extra reserve.
         let slip = if need > 0.8 * FRAME as f32 { SLIP } else { 0.0 };
         self.target = need.max((need + FRAME as f32) / 2.0) + self.reserve + slip;
         let full = need.max(FRAME as f32) + self.reserve + slip;
@@ -557,15 +558,15 @@ impl Player {
             self.skip(fill - full);
             self.average = self.target;
         } else if fill > self.target * 2.0 + 4.0 * FRAME as f32 {
-            // Выход надолго завис: лучше один щелчок, чем задержка навсегда.
+            // The output hung for long: one click is better than a permanent delay.
             self.skip(fill - full);
             self.average = self.target;
             self.glitches += 1;
         }
-        // Около секунды, какими бы порциями ни забирали.
+        // About one second, whatever the portion size.
         let blend = 0.01 * need / FRAME as f32;
         self.average += (self.queue.slots() as f32 - self.average) * blend;
-        // До 0,5% скорости: на слух незаметно, а разницу часов перекрывает с запасом.
+        // Up to 0.5% of speed: nobody hears it, and it covers any clock difference.
         let error = (self.average - self.target) / self.target;
         self.step = self.base_step * (1.0 + (error * 0.02).clamp(-0.005, 0.005));
     }
@@ -589,7 +590,7 @@ impl Player {
         });
         if empty {
             self.playing = false;
-            // Запаса не хватило: пусть до перезапуска звука он будет больше.
+            // The reserve was not enough: keep it larger until the sound restarts.
             self.reserve = (self.reserve + GROW).min(self.reserve.max(MAX_RESERVE));
             self.glitches += 1;
         }
@@ -625,7 +626,7 @@ mod tests {
             assert_eq!(devices.auto_monitor().unwrap().name, "Наушники");
             assert_eq!(devices.auto_output().unwrap().name, name);
         }
-        // Микрофон ещё не появился: кабель вместо него брать нельзя.
+        // The microphone is not here yet: the cable must not replace it.
         let devices = Devices {
             inputs: list(&[cable]),
             outputs: vec![],
@@ -635,8 +636,8 @@ mod tests {
         assert_eq!(devices.auto_input(), None);
     }
 
-    /// Возвращает (сбои, средняя длина очереди в мс) за `minutes` минут.
-    /// `portion`: сколько отсчётов выход забирает за раз.
+    /// Returns (glitches, average queue length in ms) for `minutes` minutes.
+    /// `portion`: how many samples the output takes at once.
     fn simulate(clock_error: f64, out_rate: f64, portion: usize, minutes: usize) -> (u32, f32) {
         let (mut tx, rx) = RingBuffer::new(SAMPLE_RATE as usize);
         let mut player = Player::new(rx, 8.0, SAMPLE_RATE as f32 / out_rate as f32);
@@ -663,12 +664,12 @@ mod tests {
                 for (rate, portion) in [(48_000.0, 480), (44_100.0, 441), (48_000.0, 128)] {
                     scope.spawn(move || {
                         let (glitches, queue_ms) = simulate(error, rate, portion, 60);
-                        assert_eq!(glitches, 0, "часы {error}, {rate} Гц по {portion}");
-                        // Половина кадра и порции плюс запас, с допуском на подстройку.
+                        assert_eq!(glitches, 0, "clocks {error}, {rate} Hz by {portion}");
+                        // Half a frame and half a portion plus the reserve, with room for the correction.
                         let slip = if portion > 400 { 7.0 } else { 0.0 };
                         let ideal =
                             slip + 8.0 + (480.0 + portion as f32 * 48_000.0 / rate as f32) / 96.0;
-                        assert!((queue_ms - ideal).abs() < 5.0, "очередь {queue_ms:.1} мс");
+                        assert!((queue_ms - ideal).abs() < 5.0, "queue {queue_ms:.1} ms");
                     });
                 }
             }
@@ -680,7 +681,7 @@ mod tests {
         let (mut tx, rx) = RingBuffer::new(SAMPLE_RATE as usize);
         let mut player = Player::new(rx, 15.0, 1.0);
         for i in 0..400 {
-            // На 100-м шаге микрофон молчит 200 мс, на 200-м выход зависает на 300 мс.
+            // At step 100 the microphone is silent for 200 ms, at step 200 the output hangs for 300 ms.
             if !(100..120).contains(&i) {
                 let _ = tx.push_partial_slice(&[0.1; FRAME]);
             }
@@ -692,7 +693,7 @@ mod tests {
         assert_eq!(player.glitches, 2);
         assert!(
             player.reserve > 0.015 * SAMPLE_RATE as f32,
-            "после сбоя запас растёт"
+            "the reserve grows after a glitch"
         );
         assert!(player.playing);
         assert!(player.average / 48.0 < 35.0);

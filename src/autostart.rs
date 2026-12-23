@@ -1,5 +1,6 @@
-//! Запуск вместе с Windows: строка в реестре пользователя, прав администратора не нужно.
+//! Start with Windows: a line in the user's registry, no administrator rights needed.
 
+use crate::lang::tr;
 use anyhow::{Context, Result};
 use std::ptr::null_mut;
 use windows_sys::Win32::{
@@ -11,10 +12,10 @@ use windows_sys::Win32::{
 };
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-/// Здесь Диспетчер задач помнит, что автозапуск выключили в нём.
+/// Task Manager remembers here that the user turned autostart off.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const NAME: &str = "Gromko";
-/// Так программа называлась раньше.
+/// The old name of the program.
 const OLD_NAME: &str = "mic-fx";
 
 pub fn enabled() -> bool {
@@ -29,10 +30,10 @@ pub fn set(on: bool) -> Result<()> {
     } else {
         delete(RUN, NAME)
     }
-    .context("не меняется автозапуск")
+    .context(tr!("cannot change autostart"))
 }
 
-/// Переносит автозапуск со старого имени на новое, если он был включён.
+/// Moves autostart from the old name to the new one, if it was on.
 pub fn migrate() -> Result<()> {
     if !exists(RUN, OLD_NAME) {
         return Ok(());
@@ -44,7 +45,7 @@ pub fn migrate() -> Result<()> {
     delete(APPROVED, OLD_NAME)
 }
 
-/// Сразу со звуком и без окна.
+/// With sound at once and without a window.
 fn command(exe: &str) -> String {
     format!("\"{exe}\" --start --tray")
 }
@@ -76,7 +77,7 @@ fn exists(key: &str, name: &str) -> bool {
     code == ERROR_SUCCESS
 }
 
-/// Нечётный первый байт значит «выключено».
+/// An odd first byte means "off".
 fn blocked(name: &str) -> bool {
     let (key, name) = (wide(APPROVED), wide(name));
     let mut data = [0u8; 64];
@@ -129,7 +130,7 @@ mod tests {
         );
     }
 
-    /// В своём ключе, настоящий автозапуск не трогаем.
+    /// Uses its own key and does not touch the real autostart.
     #[test]
     fn registry_round_trip() {
         const KEY: &str = r"Software\gromko-test";

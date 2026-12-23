@@ -1,6 +1,6 @@
-//! Проверка ворот: что остаётся от шума в паузах и не режутся ли начала слов.
-//! `cargo run --example gate -- голос.wav [слова.wav]`, всё 48 кГц, 16 бит, моно.
-//! Первые 2 секунды голоса подстраивают громкость. Слова: через паузы около секунды.
+//! Checks the gate: what is left of noise in pauses, and whether it cuts the start of words.
+//! `cargo run --example gate -- voice.wav [words.wav]`, both 48 kHz, 16 bit, mono.
+//! The first 2 seconds of the voice set the loudness. The words: with pauses of about a second.
 use gromko::dsp::{BandPass, Chain, DspParams, FRAME, Frame};
 use std::f32::consts::{PI, TAU};
 
@@ -8,18 +8,18 @@ const RATE: usize = 48_000;
 
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
-    let voice = load(&args.next().expect("нужна запись голоса"))?;
+    let voice = load(&args.next().expect("give a voice recording"))?;
     let voice = &voice[..2 * RATE];
 
     for (name, noise) in [
-        ("щелчок пальцами", snap as fn(f32, f32) -> f32),
-        ("клавиша", key),
-        ("дыхание", breath),
+        ("finger snap", snap as fn(f32, f32) -> f32),
+        ("key", key),
+        ("breath", breath),
     ] {
         for amp in [0.03, 0.1, 0.4] {
             let mut air = BandPass::new(400.0, 7000.0);
             let mut rnd = random();
-            // Глухой фон, как от вентилятора.
+            // Dull background noise, like a fan.
             let mut fan = 0.0;
             let noise = (0..6 * RATE).map(|i| {
                 let t = (i % RATE) as f32 / RATE as f32;
@@ -33,7 +33,7 @@ fn main() -> anyhow::Result<()> {
                 anyhow::Ok(frames.into_iter().skip(250).fold(-100.0, f32::max))
             };
             let (without, with) = (loudest(false)?, loudest(true)?);
-            println!("{name} {amp}: самое громкое {without:.0} → {with:.0} дБ");
+            println!("{name} {amp}: loudest {without:.0} → {with:.0} dB");
         }
     }
 
@@ -48,12 +48,12 @@ fn main() -> anyhow::Result<()> {
                 lost += usize::from(*b < a - 6.0);
             }
         }
-        println!("срезано {} мс речи из {}", lost * 10, heard * 10);
+        println!("cut {} ms of speech out of {}", lost * 10, heard * 10);
     }
     Ok(())
 }
 
-/// Громкость каждого кадра на выходе, дБ.
+/// Loudness of every output frame, dB.
 fn run(sound: &[f32], gate: bool) -> anyhow::Result<Vec<f32>> {
     let mut params = DspParams::default();
     params.denoise.gate = gate;

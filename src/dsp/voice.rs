@@ -1,20 +1,20 @@
-//! Тон голоса, робот и громкость. Всё по нулям значит «голос не тронут».
+//! Voice tone, robot and volume. Everything at zero means "the voice is untouched".
 
 use super::{DspParams, Frame, Processor, SAMPLE_RATE, biquad::Biquad, level::soft_limit};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 
-/// Простые ручки профиля. Доли 0..1, ноль везде выключает эффект.
+/// Simple profile knobs. Parts are 0..1, zero turns the effect off everywhere.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VoiceParams {
     pub bass_db: f32,
     pub clarity_db: f32,
-    /// Сжатие: тихие слова громче, громкие тише.
+    /// Compression: quiet words get louder, loud ones quieter.
     pub density: f32,
-    /// Смягчение «с» и «ш».
+    /// Softens "s" and "sh".
     pub soften: f32,
-    /// Высота голоса в полутонах.
+    /// Voice pitch in semitones.
     pub pitch: f32,
     pub robot: f32,
     pub echo: f32,
@@ -26,12 +26,12 @@ pub(super) fn db(v: f32) -> f32 {
     10f32.powf(v / 20.0)
 }
 
-/// Коэффициент сглаживания для времени в секундах.
+/// Smoothing factor for a time in seconds.
 fn smoothing(seconds: f32) -> f32 {
     1.0 - (-1.0 / (seconds * SAMPLE_RATE as f32)).exp()
 }
 
-/// Огибающая: быстро растёт, медленно опадает.
+/// An envelope: rises fast, falls slowly.
 #[derive(Default)]
 struct Envelope(f32);
 
@@ -43,12 +43,12 @@ impl Envelope {
     }
 }
 
-/// Бас, чёткость, шипящие и плотность.
+/// Bass, clarity, hissing sounds and density.
 pub struct Tone {
     p: VoiceParams,
     bass: Biquad,
     clarity: Biquad,
-    /// Низ голоса, всё остальное считаем шипящими. В сумме они дают ровно исходный звук.
+    /// The low part of the voice, the rest counts as hiss. Together they give exactly the original.
     low: f32,
     split: f32,
     low_env: Envelope,
@@ -79,7 +79,7 @@ impl Tone {
         let high = x - self.low;
         let low_level = self.low_env.follow(self.low.abs(), self.fast, self.fast);
         let high_level = self.high_env.follow(high.abs(), self.fast, self.fast);
-        // В гласных верха намного меньше низа, в «с» и «ш» наоборот.
+        // Vowels have much less top than bottom, "s" and "sh" are the other way round.
         let excess = high_level / (low_level * 0.6 + 1e-5);
         let gain = excess.max(1.0).powf(-1.5).max(0.1);
         self.low + high * (1.0 + (gain - 1.0) * self.p.soften)
@@ -87,11 +87,11 @@ impl Tone {
 
     fn compress(&mut self, x: f32) -> f32 {
         const THRESHOLD_DB: f32 = -32.0;
-        /// Речь с такой огибающей после сжатия остаётся той же громкости.
+        /// Speech with this envelope keeps its loudness after compression.
         const KEEP_DB: f32 = -22.0;
         let level = self.loud.follow(x.abs(), self.fast, self.slow);
         let level_db = 20.0 * level.max(1e-5).log10();
-        // Во сколько раз сжимаем: до 5.
+        // How strongly to compress: up to 5.
         let slope = 1.0 - 1.0 / (1.0 + 4.0 * self.p.density);
         let gain_db = (KEEP_DB - THRESHOLD_DB) * slope - (level_db - THRESHOLD_DB).max(0.0) * slope;
         x * db(gain_db)
@@ -123,7 +123,7 @@ impl Processor for Tone {
     }
 }
 
-/// Металлический голос: короткое эхо звенит на одной ноте, модуляция добавляет дребезг.
+/// A metallic voice: a short echo rings on one note, modulation adds a rattle.
 pub struct Robot {
     mix: f32,
     phase: f32,
@@ -162,7 +162,7 @@ impl Processor for Robot {
     }
 }
 
-/// Громкость в самом конце, с мягким ограничением вместо хрипа.
+/// Volume at the very end, with a soft limit instead of a rasp.
 pub struct Volume {
     on: bool,
     target: f32,
@@ -241,7 +241,7 @@ mod tests {
             ..Default::default()
         };
         let hiss = gain_db(soft, 8000.0, 0.2);
-        assert!(hiss < -4.0, "{hiss:.1} дБ");
+        assert!(hiss < -4.0, "{hiss:.1} dB");
         assert!(gain_db(soft, 400.0, 0.2).abs() < 0.3);
     }
 }

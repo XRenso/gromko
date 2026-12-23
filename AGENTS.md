@@ -1,53 +1,60 @@
-# Gromko: правила для нейросетей
+# Gromko: rules for AI tools
 
-Gromko убирает шум из микрофона и добавляет эффекты голоса. Только Windows, Rust, без видеокарты.
-Цель: чистый голос, малая задержка, работа на слабых компьютерах. Не добавляй то, что ей мешает.
+Gromko removes noise from a microphone and adds voice effects. Windows only, Rust, no graphics card.
+The goal: a clean voice, low latency, weak computers. Do not add what works against it.
 
-Карта кода лежит в `README.md`. Причины решений и замеры лежат в `docs/DECISIONS.md`.
-Прочитай нужный раздел, прежде чем менять подход.
+The code map is in `README.md`. The reasons behind decisions and the measurements are in
+`docs/DECISIONS.md`. Read the right section before you change an approach.
 
-## Проверка
+## Checks
 
-Работа готова, когда все три команды проходят без ошибок и предупреждений:
+The work is ready when all three commands pass without errors and warnings:
 
     cargo fmt --check
     cargo clippy --all-targets
     cargo test
 
-- Изменил звук: сравни до и после через `examples/compare.rs`. Для пауз и начала слов есть `examples/gate.rs`.
-- Изменил нагрузку: запусти `cargo run --release --example bench`.
-- Изменил окно: добавь тест с `Hands` в `src/ui.rs`. Он нажимает кнопки без настоящего окна.
-- Тест упал: сначала найди причину. Не ослабляй тест, чтобы он прошёл.
-- Скажи прямо, что ты не проверил. Живой звук и вид окна проверяет человек.
+- Changed the libraries: run `cargo audit`. GitHub runs it on every push too.
+- Changed the sound: compare before and after with `examples/compare.rs`. For pauses and word starts there is
+  `examples/gate.rs`.
+- Changed the load: run `cargo run --release --example bench`.
+- Changed the window: add a test with `Hands` in `src/ui.rs`. It presses buttons without a real window.
+- A test failed: find the reason first. Do not weaken a test to make it pass.
+- Say plainly what you did not check. A person checks live sound and the look of the window.
 
-Первая сборка release идёт 5-6 минут. Запускай её в фоне.
+The first release build takes 5-6 minutes. Run it in the background.
 
-## Что нельзя ломать
+## What must not break
 
-- **Аудиопоток:** в `Processor::process` и `set_params` нельзя выделять память, ждать блокировку и читать файлы.
-  Модели загружает `Chain::new`, поэтому смена модели перезапускает звук.
-- **Формат:** внутри `Chain` звук всегда моно, 48 кГц, кадр 480 отсчётов.
-- **Задержка:** блок, который задерживает звук, возвращает задержку в `delay()`.
-- **Порядок блоков:** автогромкость, шумодав с воротами, тон, высота, робот, гарнитура, эхо и комната, громкость.
-- **Окно:** это отдельный процесс (`--window`). Так память освобождается после закрытия.
-- **Границы:** `dsp` не знает про устройства. `engine` не знает про окно. `ui` меняет звук только через `protocol`.
-- **Настройки:** старый `gromko.toml` должен открываться. Новому полю нужно значение по умолчанию.
-- **Обновление:** файл релиза называется `gromko.exe`. Старые версии ищут именно это имя и адрес репозитория.
-  Ключ `--after` должна понимать каждая версия, иначе откат на неё не перезапустит программу.
-- **Кабель:** VB-CABLE нельзя выбирать микрофоном. Звук замкнётся сам на себя.
+- **Audio thread:** no memory allocation, locks or file reads in `Processor::process` and `set_params`.
+  `Chain::new` loads the models, so a model change restarts the sound.
+- **Format:** inside `Chain` the sound is always mono, 48 kHz, frames of 480 samples.
+- **Latency:** a block that delays the sound returns the delay from `delay()`.
+- **Block order:** auto volume, denoiser with the gate, tone, pitch, robot, headset, echo and room, volume.
+- **Window:** it is a separate process (`--window`). This frees its memory when it closes.
+- **Borders:** `dsp` knows nothing about devices. `engine` knows nothing about the window. `ui` changes the
+  sound only through `protocol`.
+- **Settings:** an old `gromko.toml` must still open. A new field needs a default value.
+- **Updates:** the release file is called `gromko.exe`. Old versions look for exactly this name and this
+  repository. Every version must understand `--after`, or going back to it will not restart the program.
+- **Cable:** VB-CABLE must never be chosen as the microphone. The sound would loop into itself.
+- **Cable installer:** it gets administrator rights, so `src/cable.rs` starts only a file with a known
+  SHA-256. Before you change the hash, check that VB-Audio signed the new file.
 
-## Осторожно
+## Be careful
 
-- `scripts/update.ps1` заменяет работающую программу и прерывает микрофон. Сначала спроси человека.
-  С ключом `-BuildOnly` скрипт только собирает.
-- Тег `v*` на GitHub сразу выпускает версию всем пользователям. Ставь его, только когда человек попросил.
-- `examples/live.rs` играет звук в настоящее устройство. Укажи выход явно и добавь `mute`.
+- `scripts/update.ps1` replaces the running program and interrupts the microphone. Ask the person first.
+  With `-BuildOnly` it only builds.
+- A `v*` tag on GitHub releases the version to all users at once. Push one only when the person asked.
+- `examples/live.rs` plays sound to a real device. Name the output and add `mute`.
 
-## Стиль
+## Style
 
-- Документы, комментарии и текст в окне на русском. Имена в коде и коммиты на английском.
-- Окно простое: мало элементов, спокойные цвета. У каждой настройки есть пояснение.
-- Не пиши в код и документы названия чужих личных устройств.
-- Новую зависимость добавляй, только если без неё намного сложнее.
-- Коммит: одна короткая строка обычными словами, без тела и без `feat:`. Один коммит на задачу.
-- Важное решение запиши в `docs/DECISIONS.md`: что выбрали, почему, какие замеры.
+- Code, comments, documents and commits are in English. Use short sentences and simple words.
+- Window text goes through `tr!` in English, and its Russian translation goes to `lang/ru.txt`.
+  Russian is informal ("ты"). `README.ru.md` is for users: update it together with `README.md`.
+- The window is simple: few elements, calm colours. Every setting has a hint.
+- Do not put names of people's own devices into code and documents.
+- Add a new dependency only if things are much harder without it.
+- A commit is one short line in plain words, no body, no `feat:`. One commit per task.
+- Write an important decision into `docs/DECISIONS.md`: what was chosen, why, which measurements.

@@ -5,12 +5,12 @@ use ndarray::{ArrayView2, ArrayViewMut2};
 use nnnoiseless::DenoiseState;
 use serde::{Deserialize, Serialize};
 
-/// Какой нейросетью чистить. Смена модели пересоздаёт цепочку: загрузка не для аудиопотока.
+/// Which neural network to use. A new model needs a new chain: loading is not for the audio thread.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DenoiseModel {
-    /// RNNoise: почти бесплатный, ровный шум убирает, щелчки поверх речи пропускает.
+    /// RNNoise: almost free, removes steady noise, lets clicks through during speech.
     Light,
-    /// DeepFilterNet3: дороже и с большей задержкой, зато давит клавиатуру и мышь.
+    /// DeepFilterNet3: costs more and adds latency, but suppresses the keyboard and the mouse.
     #[default]
     Strong,
 }
@@ -20,9 +20,9 @@ pub enum DenoiseModel {
 pub struct DenoiseParams {
     pub enabled: bool,
     pub model: DenoiseModel,
-    /// 0: исходный звук, 1: полностью очищенный.
+    /// 0: original sound, 1: fully cleaned.
     pub strength: f32,
-    /// Полная тишина между фразами.
+    /// Full silence between phrases.
     pub gate: bool,
 }
 
@@ -47,20 +47,20 @@ impl Network {
         Ok(match model {
             DenoiseModel::Light => Self::Light(DenoiseState::new()),
             DenoiseModel::Strong => {
-                // По умолчанию сеть на чистом голосе пропускает самый точный этап (выше 20 дБ) и
-                // заметно его портит. Порогом 35 дБ этап включён всегда.
+                // By default, on a clean voice the network skips its most precise stage (above 20 dB)
+                // and audibly damages the voice. With a 35 dB threshold the stage is always on.
                 let params = RuntimeParams::default_with_ch(1).with_thresholds(-15.0, 35.0, 35.0);
                 let net = DfTract::new(DfParams::default(), &params)?;
                 anyhow::ensure!(
                     net.hop_size == FRAME && net.ch == 1,
-                    "неожиданный формат модели"
+                    "unexpected model format"
                 );
                 Self::Strong(Box::new(net))
             }
         })
     }
 
-    /// На сколько отсчётов сеть задерживает звук.
+    /// By how many samples the network delays the sound.
     fn delay(&self) -> usize {
         match self {
             Self::Light(_) => FRAME,
@@ -72,7 +72,7 @@ impl Network {
         let mut out = [0.0; FRAME];
         match self {
             Self::Light(net) => {
-                // RNNoise ждёт масштаб 16-битного звука.
+                // RNNoise expects the scale of 16-bit sound.
                 const SCALE: f32 = 32767.0;
                 net.process_frame(&mut out, &input.map(|x| x * SCALE));
                 out.map(|x| x / SCALE)
@@ -82,7 +82,7 @@ impl Network {
                     .ok()
                     .zip(ArrayViewMut2::from_shape((1, FRAME), &mut out).ok())
                     .is_some_and(|(noisy, clean)| net.process(noisy, clean).is_ok());
-                // Сбой сети не повод замолчать.
+                // A network failure is no reason to go silent.
                 if ok { out } else { *input }
             }
         }
@@ -93,7 +93,7 @@ pub struct Denoise {
     params: DenoiseParams,
     network: Network,
     gate: Gate,
-    /// Исходный звук, задержанный так же, как очищенный: иначе смесь звучала бы «гребёнкой».
+    /// The original sound with the same delay as the cleaned one: otherwise the mix has a comb effect.
     dry: Box<[f32]>,
     dry_pos: usize,
 }
@@ -128,7 +128,7 @@ impl Processor for Denoise {
         if !self.params.enabled {
             return;
         }
-        // Битые отсчёты испортили бы память сети навсегда.
+        // Broken samples would damage the memory of the network forever.
         let input = frame.map(|x| {
             if x.is_finite() {
                 x.clamp(-1.0, 1.0)
@@ -163,7 +163,7 @@ mod tests {
                 enabled: true,
                 model,
                 strength,
-                gate: false, // проверяем саму сеть
+                gate: false, // we test the network itself
             },
             ..Default::default()
         };
@@ -171,8 +171,8 @@ mod tests {
         p
     }
 
-    /// RNNoise привыкает к шуму несколько секунд, поэтому гоняем 12 и смотрим вторую половину.
-    /// Чистый белый шум не проверяем: на нём RNNoise сам нестабилен, а в комнатах такого не бывает.
+    /// RNNoise needs a few seconds to get used to noise, so we run 12 and look at the second half.
+    /// We do not test pure white noise: RNNoise is unstable on it, and rooms do not sound like that.
     #[test]
     fn removes_fan_noise() {
         for model in MODELS {
@@ -184,7 +184,7 @@ mod tests {
             }
             let before = rms(&fan[600..]);
             let db = 20.0 * (rms(&run(&params(model, 1.0), fan)) / before).log10();
-            assert!(db < -25.0, "{model:?}: шум снизился только на {db:.1} дБ");
+            assert!(db < -25.0, "{model:?}: the noise fell only by {db:.1} dB");
         }
     }
 
@@ -201,13 +201,13 @@ mod tests {
         }
     }
 
-    /// Если задержка сухого сигнала неверна, частичная сила даст «гребёнку».
+    /// If the delay of the dry signal is wrong, partial strength gives a comb effect.
     #[test]
     fn network_delay_is_correct() {
         for model in MODELS {
             let mut net = Network::load(model).unwrap();
             if let Network::Strong(net) = &mut net {
-                net.set_atten_lim(6.0); // иначе сеть удалит тестовый шум целиком и сравнивать нечего
+                net.set_atten_lim(6.0); // or the network removes the test noise and there is nothing to compare
             }
             let flat = noise(0.3, 20);
             let out: Vec<f32> = flat.iter().flat_map(|f| net.process(f)).collect();
@@ -222,7 +222,7 @@ mod tests {
                 .unwrap();
             assert!(
                 best.abs_diff(net.delay()) <= 2,
-                "{model:?}: {best}, ждали {}",
+                "{model:?}: {best}, expected {}",
                 net.delay()
             );
         }

@@ -1,17 +1,17 @@
-//! Разговор окна с основным процессом: по строке JSON через stdin и stdout окна.
-//! На каждый `Request` приходит `Snapshot`. Ещё он приходит сам, если что-то нажали в трее.
+//! How the window talks to the main process: one JSON line each through stdin and stdout of the window.
+//! Every `Request` gets a `Snapshot`. A `Snapshot` also comes by itself after a click in the tray.
 
 use crate::{
     engine::{DeviceInfo, Stats},
     settings::Settings,
     update::Updates,
 };
-/// Что сейчас происходит с автонастройкой.
+/// What calibration is doing now.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Calibration {
-    /// Человек читает фразу. Сколько речи набралось, 0..1.
+    /// The person reads the phrase. How much speech there is so far, 0..1.
     Speak(f32),
-    /// Готово: что изменилось, простыми словами.
+    /// Done: what changed, in simple words.
     Done(Vec<String>),
     Failed(String),
 }
@@ -22,30 +22,30 @@ use std::io::{self, BufRead, Write};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Request {
     Poll,
-    /// `seq` вернётся в снимке: так окно узнаёт, что его правка уже применена.
+    /// `seq` returns in the snapshot: this tells the window that its edit is applied.
     Settings {
         seq: u64,
         settings: Box<Settings>,
     },
     ToggleSound,
     RescanDevices,
-    /// Запускаться ли вместе с Windows.
+    /// Whether to start with Windows.
     Autostart(bool),
-    /// Слышать себя в наушниках.
+    /// Hear yourself in the headphones.
     Monitor(bool),
-    /// Начать автонастройку или убрать её (вместе с результатом).
+    /// Start calibration or clear it (together with the result).
     Calibrate(bool),
-    /// Узнать список версий на GitHub.
+    /// Get the version list from GitHub.
     CheckUpdates,
-    /// Поставить эту версию и перезапуститься.
+    /// Install this version and restart.
     Install(String),
 }
 
-/// Всё, что нужно окну для отрисовки.
+/// Everything the window needs to draw itself.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Snapshot {
     pub seq: u64,
-    /// Окно просят выйти на передний план.
+    /// Ask the window to come to the front.
     pub focus: bool,
     pub settings: Settings,
     pub inputs: Vec<DeviceInfo>,
@@ -53,7 +53,7 @@ pub struct Snapshot {
     pub auto_input: Option<String>,
     pub auto_output: Option<String>,
     pub auto_monitor: Option<String>,
-    /// Пользователь включил звук. `stats` при этом может не быть, если звук прервался.
+    /// The user turned the sound on. `stats` may still be missing if the sound stopped.
     pub sound_on: bool,
     pub autostart: bool,
     pub stats: Option<Stats>,
@@ -70,7 +70,7 @@ pub fn send<T: Serialize>(to: &mut impl Write, message: &T) -> io::Result<()> {
     to.flush()
 }
 
-/// Читает сообщения, пока другая сторона не закроется или `handle` не вернёт `false`.
+/// Reads messages until the other side closes or `handle` returns `false`.
 pub fn receive<T: DeserializeOwned>(from: impl BufRead, mut handle: impl FnMut(T) -> bool) {
     for line in from.lines().map_while(Result::ok) {
         if let Ok(message) = serde_json::from_str(&line)
@@ -88,7 +88,7 @@ mod tests {
     #[test]
     fn messages_survive_the_pipe() {
         let mut pipe = Vec::new();
-        let error = Some("две\nстроки".to_owned());
+        let error = Some("two\nlines".to_owned());
         send(
             &mut pipe,
             &Snapshot {

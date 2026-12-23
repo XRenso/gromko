@@ -1,34 +1,34 @@
 use super::{FRAME, Frame};
 use nnnoiseless::DenoiseState;
 
-/// Уверенность RNNoise, что это речь, до шумодава и после него. Согласны оба: точно речь.
+/// How sure RNNoise is that this is speech, before and after the denoiser. Both agree: it is speech.
 const BEFORE: f32 = 0.4;
 const AFTER: f32 = 0.35;
-/// Тише этого после шумодава, дБ, речи уже не разобрать: это остатки шума.
+/// Quieter than this after the denoiser, dB, is only what is left of the noise.
 const SILENCE_DB: f32 = -55.0;
-/// Громче этого после шумодава, дБ: скорее всего, речь. Щелчки пальцами и дыхание он давит сильнее.
+/// Louder than this after the denoiser, dB, is most likely speech. Snaps and breath come out quieter.
 const LIKELY_DB: f32 = -42.0;
-/// Первые «с», «ш», «х» RNNoise за речь почти не считает, но и ноль, как на стуке, не выдаёт.
+/// RNNoise hardly sees a first "s", "sh" or "h" as speech, but it is not the zero of a knock either.
 const CONSONANT: f32 = 0.02;
 const CONSONANT_DB: f32 = -38.0;
-/// Сколько кадров держать открытыми после речи, чтобы не резать паузы внутри фразы...
+/// How many frames to stay open after speech, so that pauses inside a phrase are not cut...
 const HOLD: u32 = 20;
-/// ...и после звука, который речью так и не подтвердился.
+/// ...and after a sound that never proved to be speech.
 const SHORT_HOLD: u32 = 8;
-/// За сколько кадров потом затихает.
+/// In how many frames it then fades out.
 const FADE: f32 = 12.0;
 
-/// Ворота: между фразами полная тишина. Шумодав оставляет в паузах хвосты щелчков и дыхания.
+/// The gate: full silence between phrases. The denoiser leaves tails of clicks and breath in pauses.
 ///
-/// Звук до шумодава мы слышим раньше, чем он выходит из сети, поэтому успеваем открыться к началу
-/// слова. Громкие клавиши обманывают один детектор, но почти никогда оба сразу.
+/// We hear the sound before the denoiser earlier than it comes out of the network, so there is time
+/// to open for the start of a word. Loud keys fool one detector, but almost never both at once.
 pub struct Gate {
     before: Box<DenoiseState<'static>>,
     after: Box<DenoiseState<'static>>,
-    /// Кадров с тех пор, как до шумодава была слышна речь или что-то похожее на согласную.
+    /// Frames since speech, or something like a consonant, was heard before the denoiser.
     since_speech: u32,
     since_consonant: u32,
-    /// Сколько ещё кадров держать открытыми.
+    /// How many more frames to stay open.
     hold: u32,
     gain: f32,
 }
@@ -45,7 +45,7 @@ impl Gate {
         }
     }
 
-    /// `lead`: на сколько кадров `input` опережает `clean`.
+    /// `lead`: how many frames `input` is ahead of `clean`.
     pub fn process(&mut self, input: &Frame, clean: &mut Frame, lead: usize) {
         let before = speech(&mut self.before, input);
         let after = speech(&mut self.after, clean);
@@ -70,7 +70,7 @@ impl Gate {
         } else {
             (self.gain - 1.0 / FADE).max(0.0)
         };
-        // Плавно внутри кадра, иначе на стыках щёлкает.
+        // Smooth inside the frame, or the joins click.
         let step = (target - self.gain) / FRAME as f32;
         for x in clean {
             self.gain += step;
@@ -90,7 +90,7 @@ mod tests {
     use super::*;
     use std::f32::consts::TAU;
 
-    /// Гласная: гармоники основного тона, выделенные формантами, со слогами и живой интонацией.
+    /// A vowel: harmonics of the pitch, shaped by formants, with syllables and live intonation.
     fn voice(frames: usize) -> Vec<Frame> {
         let mut phase = 0.0;
         (0..frames)
@@ -131,18 +131,18 @@ mod tests {
     #[test]
     fn voice_passes_and_the_rest_is_silent() {
         let mut gate = Gate::new();
-        // Глухой шум вентилятора: на ровном белом RNNoise сам нестабилен.
+        // Dull fan noise: RNNoise is unstable on flat white noise.
         let mut quiet = noise(0.005, 200);
         let mut low = 0.0;
         for x in quiet.iter_mut().flatten() {
             low += (*x - low) * 0.1;
             *x = low;
         }
-        assert!(pass(&mut gate, &quiet) < 0.01, "фон до речи");
+        assert!(pass(&mut gate, &quiet) < 0.01, "noise before speech");
         let voice = voice(200);
-        assert!(pass(&mut gate, &voice[..50]) > 0.5, "начало речи");
-        assert!(pass(&mut gate, &voice[50..]) > 0.99, "речь");
+        assert!(pass(&mut gate, &voice[..50]) > 0.5, "start of speech");
+        assert!(pass(&mut gate, &voice[50..]) > 0.99, "speech");
         pass(&mut gate, &quiet[..60]);
-        assert!(pass(&mut gate, &quiet[60..]) < 0.01, "фон после речи");
+        assert!(pass(&mut gate, &quiet[60..]) < 0.01, "noise after speech");
     }
 }

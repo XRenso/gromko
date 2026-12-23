@@ -1,12 +1,12 @@
-//! Что автонастройка решит про запись: `cargo run --release --example calibrate -- голос.wav`
-//! Запись 48 кГц, 16 бит, моно, прямо с микрофона.
+//! What calibration decides about a recording: `cargo run --release --example calibrate -- voice.wav`
+//! The recording: 48 kHz, 16 bit, mono, straight from the microphone.
 use gromko::{
     calibrate::tune,
     dsp::{Chain, DspParams, FRAME},
 };
 
 fn main() -> anyhow::Result<()> {
-    let path = std::env::args().nth(1).expect("нужна запись");
+    let path = std::env::args().nth(1).expect("give a recording");
     let raw: Vec<f32> = hound::WavReader::open(path)?
         .samples::<i16>()
         .map(|s| s.map(|s| f32::from(s) / 32768.0))

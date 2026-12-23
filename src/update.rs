@@ -1,9 +1,10 @@
-//! Версии программы на GitHub: список, загрузка, установка и перезапуск.
+//! Program versions on GitHub: list, download, install, restart.
 //!
-//! Работающий файл перезаписать нельзя, но можно переименовать. Поэтому прежняя версия остаётся
-//! рядом как `gromko-old.exe`, а новая занимает её имя.
+//! A running file cannot be overwritten, but it can be renamed. So the previous version stays
+//! nearby as `gromko-old.exe`, and the new one takes its name.
 
-use anyhow::{Context, Result, bail, ensure};
+use crate::{lang::tr, net};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -12,39 +13,27 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
-use windows::{
-    Foundation::Uri,
-    Security::Cryptography::{
-        Core::{HashAlgorithmNames, HashAlgorithmProvider},
-        CryptographicBuffer,
-    },
-    Storage::Streams::DataReader,
-    Web::Http::{
-        Filters::{HttpBaseProtocolFilter, HttpCacheReadBehavior, HttpCacheWriteBehavior},
-        HttpClient, HttpCompletionOption,
-    },
-};
 use windows_sys::Win32::{
     Foundation::CloseHandle,
     System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
 };
 
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
-/// С этим ключом новая версия ждёт, пока закроется прежняя: `--after <номер процесса>`.
+/// With this flag the new version waits for the old one to exit: `--after <process id>`.
 pub const AFTER_FLAG: &str = "--after";
 
 const LIST: &str = "https://api.github.com/repos/XRenso/gromko/releases?per_page=30";
 const DOWNLOADS: &str = "https://github.com/XRenso/gromko/releases/download/";
 const FILE: &str = "gromko.exe";
-/// Как часто проверять самим, без просьбы.
+/// How often to check without being asked.
 const PAUSE: Duration = Duration::from_secs(3600);
 const MAX_SIZE: u64 = 300 << 20;
 
-/// Версия, которую можно поставить.
+/// A version that can be installed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Release {
     pub version: String,
-    /// День выпуска: 2026-12-23.
+    /// Release day: 2026-12-23.
     pub date: String,
     url: String,
     size: u64,
@@ -73,16 +62,16 @@ pub enum Stage {
     #[default]
     Idle,
     Checking,
-    /// Сколько загружено, 0..1.
+    /// How much is downloaded, 0..1.
     Loading(f32),
-    /// Файл заменён, осталось перезапуститься.
+    /// The file is replaced, only the restart is left.
     Ready,
     Failed(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Updates {
-    /// Новые сверху.
+    /// Newest first.
     pub releases: Vec<Release>,
     pub stage: Stage,
 }
@@ -100,7 +89,7 @@ impl Updates {
     }
 }
 
-/// Проверяет и загружает в отдельном потоке: звук и окно не ждут сеть.
+/// Checks and downloads in its own thread: neither the sound nor the window waits for the network.
 #[derive(Default)]
 pub struct Updater {
     shared: Arc<Mutex<Updates>>,
@@ -113,7 +102,7 @@ impl Updater {
         lock(&self.shared).clone()
     }
 
-    /// Изменилось ли что-то с прошлого вызова.
+    /// Has anything changed since the last call?
     pub fn news(&mut self) -> bool {
         let now = self.state();
         let changed = now != self.seen;
@@ -121,7 +110,7 @@ impl Updater {
         changed
     }
 
-    /// Узнаёт список версий. Без `now` не чаще раза в час.
+    /// Gets the version list. Without `now`, at most once an hour.
     pub fn check(&mut self, now: bool) {
         if !now && self.checked.is_some_and(|t| t.elapsed() < PAUSE) {
             return;
@@ -129,7 +118,7 @@ impl Updater {
         if self.begin(Stage::Checking) {
             self.checked = Some(Instant::now());
             self.work(|shared| {
-                let releases = parse(&get(LIST, MAX_SIZE, |_| {})?)?;
+                let releases = parse(&net::get(LIST, MAX_SIZE, |_| {})?)?;
                 let mut state = lock(shared);
                 state.releases = releases;
                 state.stage = Stage::Idle;
@@ -173,7 +162,7 @@ impl Updater {
         });
     }
 
-    /// Запускает поставленную версию. После успеха эта копия должна сразу завершиться.
+    /// Starts the installed version. After success this copy must exit at once.
     pub fn restart(&self, flags: &[&str]) -> bool {
         let start = || -> Result<()> {
             let exe = std::env::current_exe()?;
@@ -182,8 +171,11 @@ impl Updater {
                 .args([AFTER_FLAG, &std::process::id().to_string()])
                 .spawn();
             if let Err(e) = started {
-                fs::copy(sibling(&exe, "old"), &exe).context("прежняя версия не вернулась")?;
-                return Err(e).context("версия не запустилась, осталась прежняя");
+                fs::copy(sibling(&exe, "old"), &exe)
+                    .context(tr!("the previous version was not restored"))?;
+                return Err(e).context(tr!(
+                    "the version did not start, the previous one is still here"
+                ));
             }
             Ok(())
         };
@@ -197,7 +189,7 @@ impl Updater {
     }
 }
 
-/// Ждёт, пока закроется прежняя версия, иначе новая примет её за свою вторую копию.
+/// Waits for the previous version to exit, or the new one would take itself for a second copy.
 pub fn wait_for(pid: u32) {
     unsafe {
         let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
@@ -212,14 +204,14 @@ fn lock(shared: &Mutex<Updates>) -> MutexGuard<'_, Updates> {
     shared.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// `v1.2.3` или `1.2.3`.
+/// `v1.2.3` or `1.2.3`.
 fn number(version: &str) -> Option<[u32; 3]> {
     let version = version.strip_prefix('v').unwrap_or(version);
     let parts: Option<Vec<u32>> = version.split('.').map(|p| p.parse().ok()).collect();
     parts?.try_into().ok()
 }
 
-/// Берёт из ответа GitHub только то, что можно поставить и проверить.
+/// Takes from the GitHub answer only what can be installed and checked.
 fn parse(json: &[u8]) -> Result<Vec<Release>> {
     #[derive(Deserialize)]
     struct Entry {
@@ -237,7 +229,8 @@ fn parse(json: &[u8]) -> Result<Vec<Release>> {
         browser_download_url: String,
     }
 
-    let entries: Vec<Entry> = serde_json::from_slice(json).context("непонятный ответ GitHub")?;
+    let entries: Vec<Entry> =
+        serde_json::from_slice(json).context(tr!("cannot read the answer from GitHub"))?;
     let mut releases: Vec<Release> = entries
         .into_iter()
         .filter(|e| !e.draft && !e.prerelease && number(&e.tag_name).is_some())
@@ -266,84 +259,34 @@ fn parse(json: &[u8]) -> Result<Vec<Release>> {
 
 fn download(release: &Release, mut progress: impl FnMut(f32)) -> Result<Vec<u8>> {
     let size = release.size.max(1);
-    let bytes = get(&release.url, release.size, |got| {
+    let bytes = net::get(&release.url, release.size, |got| {
         progress((got as f32 / size as f32).min(1.0));
     })?;
     ensure!(
-        bytes.len() as u64 == release.size && sha256(&bytes)? == release.sha256,
-        "файл повреждён при загрузке, попробуй ещё раз"
+        bytes.len() as u64 == release.size && net::sha256(&bytes)? == release.sha256,
+        tr!("the file was damaged on the way, try again")
     );
     Ok(bytes)
 }
 
-/// Сеть Windows сама берёт прокси и сертификаты из настроек системы.
-fn get(url: &str, limit: u64, mut progress: impl FnMut(u64)) -> Result<Vec<u8>> {
-    let read = || -> windows::core::Result<_> {
-        let filter = HttpBaseProtocolFilter::new()?;
-        filter.SetAllowUI(false)?;
-        let cache = filter.CacheControl()?;
-        cache.SetReadBehavior(HttpCacheReadBehavior::NoCache)?;
-        cache.SetWriteBehavior(HttpCacheWriteBehavior::NoCache)?;
-        let client = HttpClient::Create(&filter)?;
-        let agent = client.DefaultRequestHeaders()?.UserAgent()?;
-        agent.TryParseAdd(&"Gromko".into())?;
-        client
-            .GetWithOptionAsync(
-                &Uri::CreateUri(&url.into())?,
-                HttpCompletionOption::ResponseHeadersRead,
-            )?
-            .join()
-    };
-    let response = read().context("нет связи с GitHub")?;
-    if !response.IsSuccessStatusCode()? {
-        bail!("GitHub ответил ошибкой {}", response.StatusCode()?.0);
-    }
-    let stream = response.Content()?.ReadAsInputStreamAsync()?.join()?;
-    let reader = DataReader::CreateDataReader(&stream)?;
-    let mut bytes = vec![];
-    loop {
-        let count = reader
-            .LoadAsync(1 << 18)?
-            .join()
-            .context("связь прервалась")?;
-        if count == 0 {
-            return Ok(bytes);
-        }
-        let start = bytes.len();
-        bytes.resize(start + count as usize, 0);
-        reader.ReadBytes(&mut bytes[start..])?;
-        ensure!(
-            bytes.len() as u64 <= limit,
-            "файл больше, чем обещал GitHub"
-        );
-        progress(bytes.len() as u64);
-    }
-}
-
-fn sha256(bytes: &[u8]) -> Result<String> {
-    let provider = HashAlgorithmProvider::OpenAlgorithm(&HashAlgorithmNames::Sha256()?)?;
-    let hash = provider.HashData(&CryptographicBuffer::CreateFromByteArray(bytes)?)?;
-    Ok(CryptographicBuffer::EncodeToHexString(&hash)?.to_string())
-}
-
-/// `gromko.exe` → `gromko-old.exe`. Имя берём настоящее: файл могли переименовать.
+/// `gromko.exe` → `gromko-old.exe`. Uses the real name: the file may have been renamed.
 fn sibling(exe: &Path, suffix: &str) -> PathBuf {
     let name = exe.file_stem().unwrap_or_default().to_string_lossy();
     exe.with_file_name(format!("{name}-{suffix}.exe"))
 }
 
-/// Ставит новый файл на место программы. При неудаче прежний остаётся на месте.
+/// Puts the new file in place of the program. If it fails, the previous one stays.
 fn replace(exe: &Path, bytes: &[u8]) -> Result<()> {
     let (new, old) = (sibling(exe, "new"), sibling(exe, "old"));
     let place = || {
-        format!(
-            "нельзя записать в папку {}",
+        tr!(
+            "cannot write to the folder {}",
             new.parent().unwrap_or(exe).display()
         )
     };
     fs::write(&new, bytes).with_context(place)?;
     if old.exists() {
-        fs::remove_file(&old).with_context(|| format!("занят файл {}", old.display()))?;
+        fs::remove_file(&old).with_context(|| tr!("the file {} is in use", old.display()))?;
     }
     fs::rename(exe, &old).with_context(place)?;
     if let Err(e) = fs::rename(&new, exe) {
@@ -371,7 +314,7 @@ mod tests {
         let beta = entry("v7.0.0", "").replace("\"prerelease\":false", "\"prerelease\":true");
         let list = [
             entry("v0.9.0", ""),
-            entry("v0.10.0", r#","body":"новое""#),
+            entry("v0.10.0", r#","body":"новая""#),
             entry("nightly", ""),
             foreign,
             unchecked,
@@ -391,12 +334,6 @@ mod tests {
     fn program_knows_its_own_version() {
         assert!(number(CURRENT).is_some());
         assert!(number("1.2").is_none() && number("1.2.x").is_none());
-    }
-
-    #[test]
-    fn hash_is_sha256() {
-        let expected = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        assert_eq!(sha256(b"abc").unwrap(), expected);
     }
 
     #[test]

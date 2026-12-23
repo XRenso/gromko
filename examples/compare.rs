@@ -1,12 +1,14 @@
-//! Сравнивает шумодавы на речи со стуком клавиш: `cargo run --release --example compare -- речь.wav`
-//! Речь: моно, 48 кГц, 16 бит. Рядом сохраняет результаты, чтобы послушать.
+//! Compares the denoisers on speech with key clicks: `cargo run --release --example compare -- speech.wav`
+//! The speech: mono, 48 kHz, 16 bit. Saves the results nearby, so that you can listen.
 use gromko::dsp::{Chain, DenoiseModel, DspParams, FRAME, Frame};
 use std::{f32::consts::TAU, path::Path, time::Instant};
 
 const RATE: f32 = 48_000.0;
 
 fn main() -> anyhow::Result<()> {
-    let path = std::env::args().nth(1).expect("нужен путь к wav с речью");
+    let path = std::env::args()
+        .nth(1)
+        .expect("give a path to a wav with speech");
     let mut speech: Vec<f32> = hound::WavReader::open(&path)?
         .samples::<i16>()
         .map(|s| s.map(|s| s as f32 / 32768.0))
@@ -21,7 +23,7 @@ fn main() -> anyhow::Result<()> {
 
     for model in [DenoiseModel::Light, DenoiseModel::Strong] {
         let mut p = DspParams::default();
-        p.level.enabled = false; // иначе сравнение с исходной речью теряет смысл
+        p.level.enabled = false; // or a comparison with the original speech makes no sense
         p.denoise.model = model;
         let started = Instant::now();
         let mut chain = Chain::new(&p)?;
@@ -46,7 +48,7 @@ fn main() -> anyhow::Result<()> {
         times.sort_by(f32::total_cmp);
         let avg = times.iter().sum::<f32>() / times.len() as f32;
 
-        // Окна по 20 мс со щелчком: отдельно те, где говорят, и те, где молчат.
+        // 20 ms windows with a click: separately where somebody speaks and where it is quiet.
         let (mut voice, mut pause) = ([0.0f64; 3], [0.0f64; 3]);
         for i in (4800..out.len() - 960).step_by(960) {
             let e =
@@ -66,7 +68,7 @@ fn main() -> anyhow::Result<()> {
         }
         let db = |a: f64, b: f64| 10.0 * (a / b.max(1e-12)).log10();
         println!(
-            "{model:?}: щелчки в паузах {:+.1} дБ | в речи: чистота {:.1} → {:.1} дБ | {avg:.0} мкс на кадр (99%: {:.0}, макс {:.0}) | задержка {} мс | загрузка {load:.0?}",
+            "{model:?}: clicks in pauses {:+.1} dB | in speech: clarity {:.1} → {:.1} dB | {avg:.0} us per frame (99%: {:.0}, max {:.0}) | latency {} ms | loading {load:.0?}",
             db(pause[2], pause[1]),
             db(voice[0], voice[1]),
             db(voice[0], voice[2]),
@@ -79,7 +81,7 @@ fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Нажатие и отпускание клавиши: короткие звонкие щелчки и глухой удар по столу.
+/// A key press and release: short ringing clicks and a dull knock on the desk.
 fn keyboard(len: usize) -> Vec<f32> {
     let mut out = vec![0.0; len];
     let mut seed = 7u32;

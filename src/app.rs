@@ -1,24 +1,25 @@
-//! Состояние программы: настройки, звук, запись. Живёт в основном процессе, про окно не знает.
+//! Program state: settings, sound, calibration. Lives in the main process, knows nothing about the window.
 
 use crate::{
     autostart, calibrate,
     capture::Capture,
     dsp::DspParams,
     engine::{Devices, Engine, EngineConfig},
+    lang::{self, tr},
     protocol::{Calibration, Request, Snapshot},
     settings::Settings,
     update::{Stage, Updater},
 };
 use std::time::{Duration, Instant};
 
-/// Как часто пробовать снова, если звук прервался.
+/// How often to retry after the sound stops.
 const RETRY: Duration = Duration::from_secs(2);
-/// Сразу после входа в Windows микрофон может появиться не первым: столько ждём настоящий.
+/// Right after Windows starts, the real microphone may show up late. Wait this long for it.
 const SETTLE: Duration = Duration::from_secs(90);
-/// Не пишем файл на каждое движение ползунка.
+/// Do not write the file on every slider move.
 const SAVE_DELAY: Duration = Duration::from_millis(700);
 
-/// Ход автонастройки.
+/// Calibration progress.
 enum Step {
     Speak(Capture),
     Over(Calibration),
@@ -26,18 +27,18 @@ enum Step {
 
 pub struct App {
     settings: Settings,
-    /// Когда сохранить изменённые настройки.
+    /// When to save the changed settings.
     save_at: Option<Instant>,
-    /// Номер последней правки от окна.
+    /// Number of the last edit from the window.
     seq: u64,
-    /// Параметры, которые уже получил аудиопоток.
+    /// Parameters that the audio thread already has.
     sent: DspParams,
     devices: Devices,
     engine: Option<Engine>,
-    /// Пользователь хочет, чтобы звук шёл. Если он прервался, пробуем снова.
+    /// The user wants sound. If it stops, we try again.
     sound_on: bool,
     last_try: Option<Instant>,
-    /// Микрофон, который сейчас слушаем.
+    /// The microphone we listen to now.
     input: Option<String>,
     born: Instant,
     autostart: bool,
@@ -54,6 +55,7 @@ impl App {
             error = Some(format!("{e:#}"));
             Settings::default()
         });
+        lang::set(settings.language);
         let mut app = Self {
             sent: settings.dsp,
             settings,
@@ -86,7 +88,7 @@ impl App {
         self.sound_on
     }
 
-    /// Звук действительно идёт.
+    /// The sound is really running.
     pub fn running(&self) -> bool {
         self.engine.is_some()
     }
@@ -98,6 +100,7 @@ impl App {
     pub fn edit(&mut self, change: impl FnOnce(&mut Settings)) {
         let old = self.settings.clone();
         change(&mut self.settings);
+        lang::set(self.settings.language);
         if self.settings == old {
             return;
         }
@@ -117,23 +120,23 @@ impl App {
         }
     }
 
-    /// Окно открыли: заодно узнаём, нет ли новой версии.
+    /// The window opened: a good time to look for a new version.
     pub fn window_opened(&mut self) {
         self.updater.check(false);
     }
 
-    /// Пора показать окну, как идёт обновление.
+    /// Time to show the window how the update goes.
     pub fn update_news(&mut self) -> bool {
         self.updater.news()
     }
 
-    /// Переходит на версию, которую уже поставили. `true`: эта копия должна завершиться.
+    /// Moves to the version that is already installed. `true`: this copy must exit.
     pub fn restart_if_updated(&mut self) -> bool {
         if self.updater.state().stage != Stage::Ready {
             return false;
         }
         self.save();
-        // Другая версия может не понять эти настройки и записать свои.
+        // Another version may not understand these settings and may write its own.
         Settings::backup();
         let flags: &[&str] = if self.sound_on { &["--start"] } else { &[] };
         self.updater.restart(flags)
@@ -150,7 +153,7 @@ impl App {
         }
     }
 
-    /// Окно закрыли: без него «Слышать себя» нечем выключить.
+    /// The window closed: without it nothing can turn "Hear myself" off.
     pub fn window_closed(&mut self) {
         self.set_monitor(false);
         self.calibration = None;
@@ -172,16 +175,16 @@ impl App {
             return;
         }
         let result = match device {
-            None => Err(anyhow::anyhow!("наушники не найдены")),
-            // Собеседники услышали бы голос дважды.
-            Some(id) if Some(&id) == output.as_ref() => {
-                Err(anyhow::anyhow!("выбери в настройках другие наушники"))
-            }
+            None => Err(anyhow::anyhow!(tr!("no headphones found"))),
+            // The other people would hear the voice twice.
+            Some(id) if Some(&id) == output.as_ref() => Err(anyhow::anyhow!(tr!(
+                "choose other headphones in the settings"
+            ))),
             Some(id) => engine.set_monitor(Some(&id), self.settings.buffer_ms),
         };
         match result {
             Ok(()) => self.monitor = true,
-            Err(e) => self.error = Some(format!("себя не послушать: {e:#}")),
+            Err(e) => self.error = Some(tr!("Cannot play your voice: {}", format!("{e:#}"))),
         }
     }
 
@@ -190,7 +193,7 @@ impl App {
         self.engine.as_mut()?.capture(tx).then_some(capture)
     }
 
-    /// Заканчивает автонастройку, когда речи набралось достаточно.
+    /// Finishes the calibration when there is enough speech.
     fn calibrate(&mut self) {
         let Some(Step::Speak(capture)) = &mut self.calibration else {
             return;
@@ -230,7 +233,7 @@ impl App {
             Request::Install(version) => self.updater.install(&version),
             Request::Calibrate(false) => self.calibration = None,
             Request::Calibrate(true) => {
-                // Свой голос в наушниках сбивает и попадает в микрофон.
+                // Your own voice in the headphones is confusing and gets into the microphone.
                 self.set_monitor(false);
                 self.calibration = self.capture().map(Step::Speak);
             }
@@ -260,11 +263,11 @@ impl App {
         }
     }
 
-    /// Всё, что происходит само, без нажатий. Вызывается хотя бы раз в секунду.
+    /// Everything that happens by itself. Called at least once a second.
     pub fn tick(&mut self) {
         if let Some(reason) = self.engine.as_ref().and_then(Engine::failure) {
             self.engine = None;
-            self.error = Some(format!("звук прервался: {reason}"));
+            self.error = Some(tr!("The sound stopped: {}", reason));
             self.last_try = Some(Instant::now());
         }
         if self.sound_on
@@ -283,7 +286,7 @@ impl App {
         }
         if let Some(reason) = self.engine.as_ref().and_then(Engine::monitor_failure) {
             self.set_monitor(false);
-            self.error = Some(format!("наушники отключились: {reason}"));
+            self.error = Some(tr!("The headphones disconnected: {}", reason));
         }
         self.calibrate();
         if self.save_at.is_some_and(|t| Instant::now() >= t) {
@@ -291,7 +294,7 @@ impl App {
         }
     }
 
-    /// Кабеля не было или взяли не тот микрофон: проверяем, не появилось ли нужное.
+    /// There was no cable, or we took the wrong microphone: check if the right one is here now.
     fn look_for_devices(&mut self) {
         let Some(engine) = &self.engine else { return };
         let no_output = !engine.has_output() && self.settings.output.is_none();
@@ -313,7 +316,7 @@ impl App {
         }
     }
 
-    /// Сохраняет настройки, если есть что сохранять.
+    /// Saves the settings if there is anything to save.
     pub fn save(&mut self) {
         if self.save_at.take().is_some()
             && let Err(e) = self.settings.save()
@@ -325,13 +328,13 @@ impl App {
     fn rescan(&mut self) {
         match Devices::scan() {
             Ok(devices) => self.devices = devices,
-            Err(e) => self.error = Some(format!("не читается список устройств: {e:#}")),
+            Err(e) => self.error = Some(tr!("Cannot read the device list: {}", format!("{e:#}"))),
         }
     }
 
     fn start(&mut self) {
         self.last_try = Some(Instant::now());
-        self.engine = None; // сначала отпускаем устройства
+        self.engine = None; // release the devices first
         let s = &self.settings;
         let input = s
             .input
@@ -343,7 +346,7 @@ impl App {
             .or(self.devices.auto_output().map(|d| d.id.clone()));
         self.input.clone_from(&input);
         let result = input
-            .ok_or_else(|| anyhow::anyhow!("микрофон не найден"))
+            .ok_or_else(|| anyhow::anyhow!(tr!("no microphone found")))
             .and_then(|input| {
                 Engine::start(&EngineConfig {
                     input,
@@ -388,6 +391,6 @@ mod tests {
             seq: 6,
             settings: Box::new(settings),
         });
-        assert!(app.save_at.is_none(), "без изменений сохранять нечего");
+        assert!(app.save_at.is_none(), "nothing to save without changes");
     }
 }

@@ -1,15 +1,16 @@
-//! Профили голоса: именованные наборы эффектов. Стандартные ничем не отличаются от своих:
-//! их можно менять, переименовывать и удалять. Правки сразу попадают в выбранный профиль.
+//! Voice profiles: named sets of effects. Standard ones are no different from your own: you can
+//! change, rename and delete them. Edits go into the selected profile at once.
 
 use crate::{
     dsp::{Effects, HeadsetParams, VoiceParams},
+    lang::{self, tr},
     settings::Settings,
 };
 use serde::{Deserialize, Serialize};
 
 pub const MAX_NAME: usize = 20;
-/// Сюда складывает результат автонастройка.
-pub const MY_VOICE: &str = "Мой голос";
+/// Calibration puts its result here.
+pub const MY_VOICE: &str = "My voice";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
@@ -18,30 +19,48 @@ pub struct Profile {
     pub effects: Effects,
 }
 
-/// С чем программа поставляется. Новый стандартный профиль: ещё одна строка здесь.
+/// The name to show. Standard names are stored in English and shown in the current language.
+pub fn shown(name: &str) -> &str {
+    match standard_name(name) {
+        Some(name) => lang::translate(name),
+        None => name,
+    }
+}
+
+/// "Walkie-talkie" in any language → "Walkie-talkie".
+fn standard_name(name: &str) -> Option<&'static str> {
+    let names = STANDARD.iter().map(|(name, _)| *name);
+    names
+        .chain([MY_VOICE])
+        .find(|english| lang::same(english, name))
+}
+
+/// What the program ships with. A new standard profile is one more line here and one in `lang/ru.txt`.
+const STANDARD: [(&str, HeadsetParams); 3] = [
+    ("Skype 2011", HeadsetParams::SKYPE_2011),
+    ("CS 1.6 kid", HeadsetParams::CS_16),
+    ("Walkie-talkie", HeadsetParams::RADIO),
+];
+
 pub fn standard() -> Vec<Profile> {
-    [
-        ("Скайп 2011", HeadsetParams::SKYPE_2011),
-        ("Школьник в CS 1.6", HeadsetParams::CS_16),
-        ("Рация", HeadsetParams::RADIO),
-    ]
-    .map(|(name, headset)| Profile {
-        name: name.into(),
-        effects: Effects {
-            voice: VoiceParams::default(),
-            headset,
-        },
-    })
-    .into()
+    STANDARD
+        .map(|(name, headset)| Profile {
+            name: name.into(),
+            effects: Effects {
+                voice: VoiceParams::default(),
+                headset,
+            },
+        })
+        .into()
 }
 
 impl Settings {
-    /// Выбранный профиль. `None`: обычный голос без эффектов.
+    /// The selected profile. `None`: plain voice without effects.
     pub fn profile(&self) -> Option<&Profile> {
         self.profiles.iter().find(|p| p.name == self.profile)
     }
 
-    /// `None`: обычный голос.
+    /// `None`: plain voice.
     pub fn select_profile(&mut self, index: Option<usize>) {
         match index.and_then(|i| self.profiles.get(i)) {
             Some(p) => {
@@ -56,7 +75,7 @@ impl Settings {
         }
     }
 
-    /// Записывает ручки в выбранный профиль.
+    /// Writes the knobs into the selected profile.
     pub fn keep_profile(&mut self) {
         let effects = self.dsp.effects;
         if let Some(p) = self.profiles.iter_mut().find(|p| p.name == self.profile) {
@@ -64,21 +83,21 @@ impl Settings {
         }
     }
 
-    /// Новый профиль: копия выбранного или чистый лист.
+    /// A new profile: a copy of the selected one or a blank sheet.
     pub fn add_profile(&mut self) {
         let effects = self.profile().map(|p| p.effects).unwrap_or_default();
-        let name = self.free_name("Новый профиль", None);
+        let name = self.free_name(tr!("New profile"), None);
         self.profiles.push(Profile { name, effects });
         self.select_profile(Some(self.profiles.len() - 1));
     }
 
-    /// Копия встаёт рядом с оригиналом и сразу выбирается.
+    /// The copy stands next to the original and is selected at once.
     pub fn copy_profile(&mut self, index: usize) {
         let Some(original) = self.profiles.get(index) else {
             return;
         };
         let effects = original.effects;
-        let name = self.free_name(&original.name, None);
+        let name = self.free_name(shown(&original.name), None);
         self.profiles.insert(index + 1, Profile { name, effects });
         self.select_profile(Some(index + 1));
     }
@@ -94,26 +113,26 @@ impl Settings {
         }
     }
 
-    /// Если удалить выбранный профиль, дальше звучит обычный голос.
+    /// If the selected profile is removed, the plain voice plays.
     pub fn remove_profile(&mut self, index: usize) {
         if index < self.profiles.len() && self.profiles.remove(index).name == self.profile {
             self.select_profile(None);
         }
     }
 
-    /// Место выбранного профиля в списке.
+    /// Position of the selected profile in the list.
     pub fn profile_index(&self) -> Option<usize> {
         self.profiles.iter().position(|p| p.name == self.profile)
     }
 
-    /// Стандартный профиль возвращает к заводскому виду, свой обнуляет.
+    /// Returns a standard profile to its factory state and clears any other.
     pub fn reset_profile(&mut self) {
         let factory = standard().into_iter().find(|p| p.name == self.profile);
         self.dsp.effects = factory.map(|p| p.effects).unwrap_or_default();
         self.keep_profile();
     }
 
-    /// Результат автонастройки. Весёлые эффекты, если их туда добавили, не трогаем.
+    /// The result of calibration. Leaves the fun effects alone if somebody added them.
     pub fn set_my_voice(&mut self, tuned: VoiceParams) {
         let found = self.profiles.iter().position(|p| p.name == MY_VOICE);
         let index = found.unwrap_or_else(|| {
@@ -137,21 +156,35 @@ impl Settings {
         self.select_profile(Some(index));
     }
 
+    /// Settings from older versions hold the standard names in Russian.
+    pub fn use_standard_names(&mut self) {
+        for i in 0..self.profiles.len() {
+            let Some(name) = standard_name(&self.profiles[i].name) else {
+                continue;
+            };
+            let old = self.profiles[i].name.clone();
+            if old != name && self.profiles.iter().all(|p| p.name != name) {
+                self.rename_profile(i, name);
+            }
+        }
+    }
+
     pub fn missing_standard(&self) -> impl Iterator<Item = Profile> {
         standard()
             .into_iter()
             .filter(|s| self.profiles.iter().all(|p| p.name != s.name))
     }
 
-    /// Возвращает удалённые стандартные, остальные не трогает.
+    /// Brings back deleted standard profiles and leaves the others alone.
     pub fn restore_standard(&mut self) {
         let missing: Vec<_> = self.missing_standard().collect();
         self.profiles.extend(missing);
     }
 
-    /// Имена не повторяются: по ним профиль и находим.
+    /// Names never repeat: we find profiles by name.
     fn free_name(&self, wanted: &str, own: Option<usize>) -> String {
         let wanted: String = wanted.trim().chars().take(MAX_NAME).collect();
+        let wanted = standard_name(&wanted).map_or(wanted, str::to_owned);
         let taken = |name: &str| {
             let mut others = self.profiles.iter().enumerate();
             others.any(|(i, p)| Some(i) != own && p.name == name)
@@ -160,7 +193,7 @@ impl Settings {
             return wanted;
         }
         (2..)
-            .map(|n| format!("{wanted} {n}"))
+            .map(|n| format!("{} {n}", shown(&wanted)))
             .find(|name| !taken(name))
             .unwrap_or(wanted)
     }
@@ -192,15 +225,27 @@ mod tests {
         let mut s = Settings::default();
         s.add_profile();
         s.add_profile();
-        assert_eq!(s.profile, "Новый профиль 2");
+        assert_eq!(s.profile, "New profile 2");
         let last = s.profiles.len() - 1;
-        s.rename_profile(last, "  Мой ");
-        s.rename_profile(last, "Мой");
-        assert_eq!(s.profile, "Мой", "своё имя не занято");
-        s.rename_profile(last, "Рация");
-        assert_eq!(s.profile, "Рация 2");
+        s.rename_profile(last, "  Mine ");
+        s.rename_profile(last, "Mine");
+        assert_eq!(s.profile, "Mine", "its own name is not taken");
+        s.rename_profile(last, "Walkie-talkie");
+        assert_eq!(s.profile, "Walkie-talkie 2");
         s.rename_profile(last, "  ");
-        assert_eq!(s.profile, "Рация 2");
+        assert_eq!(s.profile, "Walkie-talkie 2");
+    }
+
+    #[test]
+    fn russian_standard_names_are_the_same_profiles() {
+        let mut s = Settings::default();
+        s.profiles[2].name = "Рация".into();
+        s.profile = "Рация".into();
+        s.use_standard_names();
+        assert_eq!(s.profiles, standard());
+        assert_eq!(s.profile, "Walkie-talkie");
+        s.rename_profile(0, "Рация");
+        assert_eq!(s.profiles[0].name, "Walkie-talkie 2");
     }
 
     #[test]
@@ -208,10 +253,10 @@ mod tests {
         let mut s = Settings::default();
         s.select_profile(Some(0));
         let chosen = s.profile.clone();
-        s.rename_profile(1, "Другой");
+        s.rename_profile(1, "Other");
         assert_eq!(
             (&s.profile, s.profiles[1].name.as_str()),
-            (&chosen, "Другой")
+            (&chosen, "Other")
         );
         s.remove_profile(1);
         assert_eq!(s.profile, chosen);

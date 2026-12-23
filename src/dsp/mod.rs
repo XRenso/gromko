@@ -1,6 +1,6 @@
-//! Цепочка обработки. Внутри всегда моно, 48 кГц, кадры по 10 мс, диапазон [-1, 1].
+//! The processing chain. Inside it is always mono, 48 kHz, 10 ms frames, range [-1, 1].
 //!
-//! Новый эффект: структура с `Processor`, её параметры в `DspParams`, строка в `Chain::new`.
+//! A new effect: a struct with `Processor`, its parameters in `DspParams`, a line in `Chain::new`.
 
 mod biquad;
 mod denoise;
@@ -29,7 +29,7 @@ pub const FRAME: usize = 480;
 
 pub type Frame = [f32; FRAME];
 
-/// Характер голоса: то, что хранит профиль.
+/// The character of the voice: what a profile stores.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Effects {
@@ -38,7 +38,7 @@ pub struct Effects {
 }
 
 impl Default for Effects {
-    /// Голос не тронут.
+    /// The voice is untouched.
     fn default() -> Self {
         Self {
             voice: VoiceParams::default(),
@@ -50,19 +50,19 @@ impl Default for Effects {
     }
 }
 
-/// Все параметры звука. `Copy`, чтобы передавать в аудиопоток без выделения памяти.
+/// All sound parameters. `Copy`, to pass them to the audio thread without allocating memory.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DspParams {
     pub level: LevelParams,
     pub denoise: DenoiseParams,
-    /// Общий выключатель эффектов.
+    /// The main switch for the effects.
     pub effects_on: bool,
     pub effects: Effects,
 }
 
 impl DspParams {
-    /// Эффекты с учётом общего выключателя.
+    /// The effects with the main switch applied.
     pub fn active(&self) -> Effects {
         if self.effects_on {
             self.effects
@@ -72,10 +72,10 @@ impl DspParams {
     }
 }
 
-/// Один блок обработки. Методы вызываются в аудиопотоке: без выделения памяти и блокировок.
+/// One processing block. The audio thread calls these methods: no allocation and no locks.
 pub trait Processor: Send {
     fn set_params(&mut self, params: &DspParams);
-    /// Сколько отсчётов задержки добавляет блок.
+    /// How many samples of delay the block adds.
     fn delay(&self) -> usize {
         0
     }
@@ -83,7 +83,7 @@ pub trait Processor: Send {
 }
 
 pub struct Chain {
-    /// Приводят голос в порядок: общие для всех профилей.
+    /// These clean the voice up: the same for all profiles.
     cleanup: Vec<Box<dyn Processor>>,
     effects: Vec<Box<dyn Processor>>,
     clean: Frame,
@@ -100,7 +100,7 @@ impl Chain {
         Ok(chain)
     }
 
-    /// Для уже очищенного голоса.
+    /// For a voice that is already clean.
     pub fn effects_only(params: &DspParams) -> Self {
         let mut chain = Self {
             cleanup: vec![],
@@ -118,7 +118,7 @@ impl Chain {
         chain
     }
 
-    /// Последний кадр после шумодава, но до эффектов.
+    /// The last frame after the denoiser but before the effects.
     pub fn clean(&self) -> &Frame {
         &self.clean
     }
@@ -180,7 +180,7 @@ pub(crate) mod test_util {
             .collect()
     }
 
-    /// Только эти настройки голоса, без шумодава и автогромкости.
+    /// Only these voice settings, without the denoiser and auto volume.
     pub fn only(voice: VoiceParams) -> DspParams {
         let mut p = DspParams {
             effects_on: true,
@@ -197,7 +197,7 @@ pub(crate) mod test_util {
         (frames.iter().flatten().map(|x| x * x).sum::<f32>() / n).sqrt()
     }
 
-    /// Прогоняет кадры и отбрасывает первую половину, пока фильтры устаканиваются.
+    /// Runs the frames and drops the first half while the filters settle.
     pub fn run(params: &DspParams, mut frames: Vec<Frame>) -> Vec<Frame> {
         let mut chain = Chain::new(params).unwrap();
         for f in &mut frames {
@@ -222,7 +222,7 @@ mod tests {
         assert_eq!(run(&p, input.clone()), input[5..]);
     }
 
-    /// Нулевые ручки не меняют ни отсчёта.
+    /// Zero knobs do not change a single sample.
     #[test]
     fn empty_profile_is_passthrough() {
         let input = sine(440.0, 0.5, 10);
@@ -261,7 +261,7 @@ mod tests {
             chain.process(f);
             assert!(f.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
         }
-        // Битый отсчёт не должен навсегда заглушить микрофон.
+        // One broken sample must not mute the microphone forever.
         assert!(rms(&input[30..]) > 0.01);
     }
 }

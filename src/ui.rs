@@ -1,12 +1,14 @@
-//! Окно, отдельный процесс. Показывает последний `Snapshot` и шлёт `Request`, звука не касается.
+//! The window, a separate process. Shows the last `Snapshot`, sends `Request`, never touches the sound.
 //!
-//! Размер постоянный, прокрутки нет: на главной только то, что нужно каждый день, остальное на
-//! своих страницах. Пояснения живут в строке внизу страницы и ничего не закрывают.
+//! The size is fixed and there is no scrolling: the main page has only what people need every day,
+//! the rest has its own pages. Hints live in a line at the bottom and cover nothing.
 
 use crate::{
+    cable,
     dsp::{DenoiseModel, Effects},
     engine::DeviceInfo,
-    profiles::{MAX_NAME, MY_VOICE},
+    lang::{self, Lang, tr},
+    profiles::{self, MAX_NAME, MY_VOICE},
     protocol::{self, Calibration, Request, Snapshot},
     settings::Settings,
     update::{self, Stage},
@@ -15,17 +17,17 @@ use eframe::egui::{self, Color32, FontFamily, FontId, RichText, Slider, Viewport
 use std::{
     io,
     sync::{
-        Arc,
+        Arc, Mutex,
         mpsc::{Receiver, TryRecvError, channel},
     },
     time::{Duration, Instant},
 };
 
 const RED: Color32 = Color32::from_rgb(240, 110, 100);
-/// Единственное цветное пятно в окне: сам слизень и то, что связано с голосом.
+/// The only colour in the window: the slime itself and everything about the voice.
 const SLIME: Color32 = Color32::from_rgb(94, 156, 108);
 const SICK: Color32 = Color32::from_rgb(176, 96, 88);
-/// Выбранное и включённое.
+/// Selected and switched on.
 const LIGHT: Color32 = Color32::from_rgb(232, 233, 237);
 const TEXT: Color32 = Color32::from_rgb(232, 233, 237);
 const MUTED: Color32 = Color32::from_rgb(163, 166, 177);
@@ -37,10 +39,7 @@ const HOVER: Color32 = Color32::from_rgb(74, 78, 90);
 const SIZE: [f32; 2] = [380.0, 540.0];
 const MARGIN: i8 = 16;
 
-const CABLE_SITE: &str = "https://vb-audio.com/Cable/";
-const READ_ALOUD: &str = "Привет, меня слышно? Сейчас зайду, подождите пару секунд.";
-
-/// Значки из системного шрифта Windows.
+/// Icons from the Windows system font.
 mod icon {
     pub use crate::icon::{EYES_AND_MOUTH as FACE, SLIME as SHAPE};
     pub const SETTINGS: &str = "\u{E713}";
@@ -86,7 +85,7 @@ enum Tab {
     Headset,
 }
 
-/// Профиль, имя которого правят прямо в списке на главной.
+/// A profile whose name is edited right in the list on the main page.
 struct Renaming {
     index: usize,
     name: String,
@@ -96,18 +95,19 @@ struct Renaming {
 struct Window {
     snapshots: Receiver<Snapshot>,
     state: Snapshot,
-    /// Настройки, которые крутит пользователь. Чужие принимаем, только когда свои уже применены.
+    /// The settings the user changes. We take others only when our own are already applied.
     settings: Settings,
     sent: Settings,
     seq: u64,
     asked: Instant,
     page: Page,
     tab: Tab,
-    /// Имя профиля, пока его печатают.
+    /// The profile name while it is being typed.
     name: Option<String>,
     renaming: Option<Renaming>,
-    /// Корзину нажали один раз, ждём подтверждения.
+    /// The trash was pressed once, waiting for confirmation.
     deleting: bool,
+    cable: Arc<Mutex<cable::Stage>>,
     error: Option<String>,
 }
 
@@ -122,10 +122,10 @@ impl Window {
                 ctx.request_repaint();
                 sent
             });
-            drop(tx); // основной процесс завершился: окно увидит это и закроется
+            drop(tx); // the main process ended: the window sees this and closes
             ctx.request_repaint();
         });
-        // Первый снимок уже в пути, без него рисовать нечего.
+        // The first snapshot is on its way, without it there is nothing to draw.
         let state = snapshots
             .recv_timeout(Duration::from_secs(3))
             .unwrap_or_default();
@@ -145,13 +145,14 @@ impl Window {
             name: None,
             renaming: None,
             deleting: false,
+            cable: Arc::default(),
             error: None,
         }
     }
 
     fn ask(&mut self, request: Request) {
         self.asked = Instant::now();
-        // Ошибка значит, что основной процесс закрылся: об этом скажет `receive`.
+        // An error means that the main process closed: `receive` reports that.
         let _ = protocol::send(&mut io::stdout().lock(), &request);
     }
 
@@ -178,8 +179,8 @@ impl Window {
         }
     }
 
-    /// Звук меняется прямо во время движения ползунка, а устройства только когда его отпустят:
-    /// каждая такая правка перезапускает звук.
+    /// The sound changes while the slider moves, but devices only when it is released:
+    /// each such edit restarts the sound.
     fn send_changes(&mut self, dragging: bool) {
         let mut next = self.settings.clone();
         if dragging {
@@ -206,18 +207,18 @@ impl Window {
         self.error = None;
     }
 
-    // ---- Главная ----
+    // ---- Main page ----
 
     fn home_ui(&mut self, ui: &mut egui::Ui) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
             ui.set_height(28.0);
-            if icon_button(ui, icon::SETTINGS, "Настройки").clicked() {
+            if icon_button(ui, icon::SETTINGS, tr!("Settings")).clicked() {
                 self.open(Page::Settings);
             }
             let newer = self.state.updates.newer().map(|r| r.version.clone());
             if let Some(version) = newer {
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    if ui.button(format!("Обновить до {version}")).clicked() {
+                    if ui.button(tr!("Update to {}", version)).clicked() {
                         self.ask(Request::Install(version));
                         self.open(Page::Versions);
                     }
@@ -228,7 +229,7 @@ impl Window {
         ui.add_space(6.0);
         card(ui, |ui| {
             let denoise = &mut self.settings.dsp.denoise.enabled;
-            switch(ui, "Убирать шум", denoise);
+            switch(ui, tr!("Remove noise"), denoise);
         });
         card(ui, |ui| self.profiles_ui(ui));
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
@@ -236,19 +237,20 @@ impl Window {
         });
     }
 
-    /// Слизень и есть кнопка микрофона. Рот открывается от голоса, без звука он спит.
+    /// The slime is the microphone button. Its mouth opens with the voice, it sleeps without sound.
     fn mic_ui(&mut self, ui: &mut egui::Ui) {
         let s = &self.state;
         let stats = s.stats.as_ref();
         let latency = stats.and_then(|s| s.latency_ms);
         let (title, color) = match (s.sound_on, stats, latency) {
-            (false, ..) => ("Микрофон выключен", CONTROL),
-            (_, Some(_), Some(_)) => ("Тебя слышно", SLIME),
-            (_, Some(_), None) => ("Звук никуда не идёт", SICK),
-            _ => ("Нет звука", SICK),
+            (false, ..) => (tr!("Microphone is off"), CONTROL),
+            (_, Some(_), Some(_)) => (tr!("People can hear you"), SLIME),
+            (_, Some(_), None) => (tr!("The sound goes nowhere"), SICK),
+            _ => (tr!("No sound"), SICK),
         };
         let level = loudness(stats.map_or(0.0, |s| s.peak_out));
         let on = s.sound_on;
+        let no_output = s.auto_output.is_none() && self.settings.output.is_none();
         ui.vertical_centered(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             let (rect, response) =
@@ -267,18 +269,21 @@ impl Window {
                 painter.rect_stroke(around.expand(5.0), 28.0, ring, egui::StrokeKind::Outside);
             }
             response.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::Switch, true, on, "Микрофон")
+                egui::WidgetInfo::selected(egui::Role::Switch, true, on, tr!("Microphone"))
             });
             let clicked = response
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked();
             ui.label(RichText::new(title).size(18.0));
             let details = match latency {
-                Some(ms) => format!("Задержка {ms:.0} мс"),
-                None if on => String::new(),
-                None => "Нажми, чтобы включить".to_owned(),
+                Some(ms) => tr!("Latency {} ms", format!("{ms:.0}")),
+                // Without a cable the button below matters more than this hint.
+                None if on || no_output => String::new(),
+                None => tr!("Click to turn on").to_owned(),
             };
-            ui.colored_label(MUTED, details);
+            if !details.is_empty() {
+                ui.colored_label(MUTED, details);
+            }
             if clicked {
                 self.ask(Request::ToggleSound);
             }
@@ -291,27 +296,79 @@ impl Window {
             ui.add(egui::Label::new(RichText::new(error).color(RED)).truncate())
                 .on_hover_text(error);
         }
-        if self.state.auto_output.is_some() || self.settings.output.is_some() {
-            return;
-        }
-        // Виден только один конец кабеля: значит, второй выключили в Windows.
-        let (text, button) = if self.virtual_mic().is_some() {
-            ("Включи «CABLE Input» в Windows", "Открыть настройки звука")
-        } else {
-            ("Нужен бесплатный VB-CABLE", "Скачать")
-        };
-        ui.colored_label(RED, text);
-        if ui.button(button).clicked() {
-            let opened = if button == "Скачать" {
-                start("explorer", CABLE_SITE)
-            } else {
-                start("control", "mmsys.cpl,,0")
-            };
-            self.error = opened.err().map(|e| format!("не открылось: {e}"));
+        let found = self.state.auto_output.is_some() || self.settings.output.is_some();
+        let stage = self.cable.lock().map(|s| s.clone()).unwrap_or_default();
+        match stage {
+            // Only one end of the cable is there: the other one is turned off in Windows.
+            cable::Stage::Idle if !found && self.virtual_mic().is_some() => {
+                ui.colored_label(RED, tr!("Turn on \"CABLE Input\" in Windows"));
+                self.sound_settings_button(ui);
+            }
+            cable::Stage::Idle if !found => {
+                let why = "Other programs get your voice through the free VB-CABLE by VB-Audio.";
+                ui.colored_label(MUTED, lang::translate(why));
+                if ui.add(filled(tr!("Install VB-CABLE"), LIGHT)).clicked() {
+                    self.install_cable(ui.ctx());
+                }
+            }
+            cable::Stage::Idle => {}
+            cable::Stage::Loading(part) => {
+                let percent = format!("{:.0}", part * 100.0);
+                ui.colored_label(MUTED, tr!("Downloading VB-CABLE… {}%", percent));
+            }
+            cable::Stage::Installing => {
+                let what =
+                    "Allow the installer to start, then press \"Install Driver\" in its window.";
+                ui.colored_label(MUTED, lang::translate(what));
+            }
+            cable::Stage::Done if !found => {
+                let what =
+                    "VB-CABLE is installed. If the cable does not appear, restart the computer.";
+                ui.colored_label(MUTED, lang::translate(what));
+            }
+            // The installer makes the cable the default output of the computer.
+            cable::Stage::Done => {
+                let what = "VB-CABLE is installed. If the computer went silent, choose your headphones as the output again.";
+                ui.colored_label(MUTED, lang::translate(what));
+                self.sound_settings_button(ui);
+            }
+            cable::Stage::Failed(reason) => {
+                ui.colored_label(RED, reason);
+                if ui.button(tr!("Try again")).clicked() {
+                    self.install_cable(ui.ctx());
+                }
+                if ui.button(tr!("Open the site")).clicked() {
+                    self.launch("explorer", cable::SITE);
+                }
+            }
         }
     }
 
-    /// Как виртуальный микрофон называется в других программах.
+    fn sound_settings_button(&mut self, ui: &mut egui::Ui) {
+        if ui.button(tr!("Open sound settings")).clicked() {
+            self.launch("control", "mmsys.cpl,,0");
+        }
+    }
+
+    fn launch(&mut self, program: &str, argument: &str) {
+        let opened = start(program, argument);
+        self.error = opened.err().map(|e| tr!("cannot open: {}", e));
+    }
+
+    fn install_cable(&self, ctx: &egui::Context) {
+        let (stage, ctx) = (self.cable.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            cable::install(|now| {
+                if let Ok(mut stage) = stage.lock() {
+                    *stage = now;
+                }
+                ctx.request_repaint();
+            });
+            let _ = protocol::send(&mut io::stdout().lock(), &Request::RescanDevices);
+        });
+    }
+
+    /// What other programs call the virtual microphone.
     fn virtual_mic(&self) -> Option<&str> {
         let mic = self
             .state
@@ -323,28 +380,28 @@ impl Window {
 
     fn profiles_ui(&mut self, ui: &mut egui::Ui) {
         let chosen = self.settings.profile().is_some();
-        row(ui, "Голос", |ui| {
-            if chosen && ui.button("Настроить").clicked() {
+        row(ui, tr!("Voice"), |ui| {
+            if chosen && ui.button(tr!("Tune")).clicked() {
                 self.open(Page::Voice);
             }
             if !self.settings.profiles.is_empty() {
-                let hint = RichText::new("правый клик: меню").size(13.0);
+                let hint = RichText::new(tr!("right click: menu")).size(13.0);
                 ui.label(hint.color(MUTED));
             }
         });
         let has_output = self.state.auto_output.is_some() || self.settings.output.is_some();
         let s = &mut self.settings;
-        // Пока звук никуда не идёт, настраивать голос рано.
+        // While the sound goes nowhere, it is too early to tune the voice.
         let offer = has_output && s.profiles.iter().all(|p| p.name != MY_VOICE);
-        // Внизу остаются кнопка «Слышать себя», отступы и, если нужна, автонастройка.
-        let below = if offer { 104.0 } else { 60.0 };
+        // Below stay the "Hear myself" button, the gaps and, if needed, calibration.
+        let below = if offer { 104.0 } else { 70.0 };
         let list =
             egui::ScrollArea::vertical().max_height((ui.available_height() - below).max(30.0));
         list.show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                if chip(ui, "Обычный", !chosen).clicked() {
+                if chip(ui, tr!("Normal"), !chosen).clicked() {
                     s.select_profile(None);
                 }
                 let mut action = None;
@@ -357,7 +414,7 @@ impl Window {
                         }
                         continue;
                     }
-                    let chip = chip(ui, &p.name, p.name == s.profile);
+                    let chip = chip(ui, profiles::shown(&p.name), p.name == s.profile);
                     if chip.clicked() {
                         action = Some((i, Action::Select));
                     }
@@ -377,7 +434,7 @@ impl Window {
                     Some((i, Action::StartRename)) => {
                         self.renaming = Some(Renaming {
                             index: i,
-                            name: s.profiles[i].name.clone(),
+                            name: profiles::shown(&s.profiles[i].name).to_owned(),
                             focused: false,
                         });
                     }
@@ -392,12 +449,11 @@ impl Window {
                 if chip(ui, "+", false).clicked() {
                     s.add_profile();
                     self.page = Page::Voice;
-                    self.name = Some(s.profile.clone());
+                    self.name = Some(profiles::shown(&s.profile).to_owned());
                 }
             });
         });
-        if offer && wide_button(ui, "Подстроить под мой голос", CONTROL).clicked()
-        {
+        if offer && wide_button(ui, tr!("Tune for my voice"), CONTROL).clicked() {
             self.open(Page::Calibration);
         }
     }
@@ -405,9 +461,9 @@ impl Window {
     fn monitor_button(&mut self, ui: &mut egui::Ui, width: f32) {
         let on = self.state.monitor;
         let text = if on {
-            "Слышу себя"
+            tr!("Hearing myself")
         } else {
-            "Слышать себя"
+            tr!("Hear myself")
         };
         let mut job = egui::text::LayoutJob::default();
         for (text, family) in [
@@ -431,22 +487,24 @@ impl Window {
         explain(
             ui,
             &button,
-            "Твой голос с эффектами в наушниках. С колонками микрофон засвистит.",
+            tr!(
+                "Your voice with effects in your headphones. With speakers the microphone will howl."
+            ),
         );
         if button.clicked() {
             self.ask(Request::Monitor(!on));
         }
     }
 
-    // ---- Голос ----
+    // ---- Voice ----
 
     fn voice_ui(&mut self, ui: &mut egui::Ui) {
         if self.settings.profile().is_none() {
-            self.open(Page::Home); // профиль сменили из трея
+            self.open(Page::Home); // the profile was changed from the tray
             return;
         }
         ui.horizontal(|ui| {
-            if icon_button(ui, icon::BACK, "Назад").clicked() {
+            if icon_button(ui, icon::BACK, tr!("Back")).clicked() {
                 self.finish_name();
                 self.open(Page::Home);
             }
@@ -454,9 +512,9 @@ impl Window {
         });
         ui.add_space(4.0);
         let tabs = [
-            (Tab::Quality, "Качество"),
-            (Tab::Effects, "Эффекты"),
-            (Tab::Headset, "Старый микрофон"),
+            (Tab::Quality, tr!("Quality")),
+            (Tab::Effects, tr!("Effects")),
+            (Tab::Headset, tr!("Old microphone")),
         ];
         segments(ui, &mut self.tab, &tabs);
         ui.add_space(4.0);
@@ -465,11 +523,11 @@ impl Window {
             Tab::Quality => {
                 quality_ui(ui, effects);
                 ui.add_space(6.0);
-                let auto = wide_button(ui, "Подобрать автоматически", CONTROL);
+                let auto = wide_button(ui, tr!("Tune automatically"), CONTROL);
                 explain(
                     ui,
                     &auto,
-                    "Скажешь одну фразу, и программа сама настроит профиль «Мой голос».",
+                    tr!("You say one phrase, and the program sets up the \"My voice\" profile."),
                 );
                 if auto.clicked() {
                     self.open(Page::Calibration);
@@ -483,16 +541,16 @@ impl Window {
             let line = egui::Layout::left_to_right(egui::Align::Center);
             ui.allocate_ui_with_layout(size, line, |ui| {
                 self.monitor_button(ui, ui.available_width() - 108.0);
-                let reset = egui::Button::new("Сбросить")
+                let reset = egui::Button::new(tr!("Reset"))
                     .corner_radius(10)
                     .min_size(egui::vec2(100.0, 40.0));
                 let reset = ui.add(reset);
-                explain(ui, &reset, "Вернуть профиль к начальному виду.");
+                explain(ui, &reset, tr!("Return the profile to its first state."));
                 if reset.clicked() {
                     self.settings.reset_profile();
                 }
             });
-            hint_ui(ui, "Наведи на настройку, и здесь появится пояснение.");
+            hint_ui(ui, tr!("Point at a setting to see what it does."));
         });
     }
 
@@ -504,19 +562,19 @@ impl Window {
         }
     }
 
-    /// Имя правится прямо в заголовке, рядом корзина.
+    /// The name is edited right in the header, with the trash next to it.
     fn name_ui(&mut self, ui: &mut egui::Ui) {
         let mut name = self
             .name
             .clone()
-            .unwrap_or_else(|| self.settings.profile.clone());
+            .unwrap_or_else(|| profiles::shown(&self.settings.profile).to_owned());
         let trash = if self.deleting { 92.0 } else { 40.0 };
         let edit = egui::TextEdit::singleline(&mut name)
             .font(FontId::proportional(17.0))
             .char_limit(MAX_NAME)
             .desired_width(ui.available_width() - trash);
         let edit = ui.add(edit);
-        explain(ui, &edit, "Имя профиля. Нажми, чтобы изменить.");
+        explain(ui, &edit, tr!("Profile name. Click to change it."));
         if edit.changed() {
             self.name = Some(name);
         }
@@ -525,7 +583,7 @@ impl Window {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if self.deleting {
-                let sure = ui.button(RichText::new("Удалить?").color(RED));
+                let sure = ui.button(RichText::new(tr!("Delete?")).color(RED));
                 if sure.clicked() {
                     self.name = None;
                     if let Some(i) = self.settings.profile_index() {
@@ -535,51 +593,54 @@ impl Window {
                 } else if sure.clicked_elsewhere() {
                     self.deleting = false;
                 }
-            } else if icon_button(ui, icon::DELETE, "Удалить профиль").clicked() {
+            } else if icon_button(ui, icon::DELETE, tr!("Delete the profile")).clicked() {
                 self.deleting = true;
             }
         });
     }
 
-    // ---- Автонастройка ----
+    // ---- Calibration ----
 
     fn calibration_ui(&mut self, ui: &mut egui::Ui) {
-        if header(ui, "Мой голос") {
+        if header(ui, tr!("My voice")) {
             self.ask(Request::Calibrate(false));
             self.open(Page::Home);
             return;
         }
         ui.add_space(12.0);
         let big = |text: &str| RichText::new(text).size(22.0);
-        let phrase = |ui: &mut egui::Ui| {
-            ui.label(big("Скажи вслух"));
-            ui.add_space(4.0);
-            card(ui, |ui| {
-                ui.label(RichText::new(READ_ALOUD).size(20.0));
-            });
-            ui.add_space(8.0);
-        };
+        let phrase =
+            |ui: &mut egui::Ui| {
+                ui.label(big(tr!("Say it out loud")));
+                ui.add_space(4.0);
+                card(ui, |ui| {
+                    ui.label(RichText::new(tr!(
+                    "Hi, can you hear me? I am joining now, please wait a couple of seconds."
+                )).size(20.0));
+                });
+                ui.add_space(8.0);
+            };
         match self.state.calibration.clone() {
             None => {
                 phrase(ui);
                 if !self.state.sound_on {
-                    ui.colored_label(RED, "Микрофон выключен.");
-                    if wide_button(ui, "Включить микрофон", CONTROL).clicked() {
+                    ui.colored_label(RED, tr!("The microphone is off."));
+                    if wide_button(ui, tr!("Turn the microphone on"), CONTROL).clicked() {
                         self.ask(Request::ToggleSound);
                     }
-                } else if wide_button(ui, "Начать", LIGHT).clicked() {
+                } else if wide_button(ui, tr!("Start"), LIGHT).clicked() {
                     self.ask(Request::Calibrate(true));
                 }
             }
-            // Полоска стоит на месте кнопки, страница не прыгает.
+            // The bar takes the place of the button, so the page does not jump.
             Some(Calibration::Speak(done)) => {
                 phrase(ui);
                 ui.add_space(12.0);
                 bar(ui, done, SLIME);
-                ui.colored_label(MUTED, "Слушаю…");
+                ui.colored_label(MUTED, tr!("Listening…"));
             }
             Some(Calibration::Done(notes)) => {
-                ui.label(big("Готово"));
+                ui.label(big(tr!("Done")));
                 ui.add_space(4.0);
                 card(ui, |ui| {
                     for note in notes {
@@ -587,17 +648,17 @@ impl Window {
                     }
                 });
                 ui.add_space(8.0);
-                ui.colored_label(MUTED, "Сравни, включив «Слышать себя»:");
+                ui.colored_label(MUTED, tr!("Turn on \"Hear myself\" and compare:"));
                 let s = &mut self.settings;
                 let mine = s.profiles.iter().position(|p| p.name == MY_VOICE);
                 let mut on = s.profile == MY_VOICE;
                 let was = on;
-                segments(ui, &mut on, &[(false, "Было"), (true, "Стало")]);
+                segments(ui, &mut on, &[(false, tr!("Before")), (true, tr!("After"))]);
                 if on != was {
                     s.select_profile(mine.filter(|_| on));
                 }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-                    if wide_button(ui, "Хорошо", LIGHT).clicked() {
+                    if wide_button(ui, tr!("Good"), LIGHT).clicked() {
                         self.settings.select_profile(mine);
                         self.ask(Request::Calibrate(false));
                         self.open(Page::Home);
@@ -606,20 +667,20 @@ impl Window {
                 });
             }
             Some(Calibration::Failed(reason)) => {
-                ui.label(big("Не получилось"));
+                ui.label(big(tr!("It did not work")));
                 ui.colored_label(MUTED, reason);
                 ui.add_space(12.0);
-                if wide_button(ui, "Ещё раз", LIGHT).clicked() {
+                if wide_button(ui, tr!("Try again"), LIGHT).clicked() {
                     self.ask(Request::Calibrate(true));
                 }
             }
         }
     }
 
-    // ---- Настройки ----
+    // ---- Settings ----
 
     fn settings_ui(&mut self, ui: &mut egui::Ui) {
-        if header(ui, "Настройки") {
+        if header(ui, tr!("Settings")) {
             self.open(Page::Home);
             return;
         }
@@ -631,24 +692,24 @@ impl Window {
         card(ui, |ui| {
             picker(
                 ui,
-                "Микрофон",
-                "Твой настоящий микрофон.",
+                tr!("Microphone"),
+                tr!("Your real microphone."),
                 &mut own.input,
                 &s.inputs,
                 s.auto_input.as_deref(),
             );
             picker(
                 ui,
-                "Наушники",
-                "Куда играет «Слышать себя».",
+                tr!("Headphones"),
+                tr!("Where \"Hear myself\" plays."),
                 &mut own.monitor,
                 &s.outputs,
                 s.auto_monitor.as_deref(),
             );
             picker(
                 ui,
-                "Выход",
-                "Виртуальный кабель, из которого звук забирают другие программы.",
+                tr!("Output"),
+                tr!("The virtual cable that other programs take the sound from."),
                 &mut own.output,
                 &s.outputs,
                 s.auto_output.as_deref(),
@@ -656,41 +717,43 @@ impl Window {
             if let Some(name) = virtual_mic {
                 ui.colored_label(
                     MUTED,
-                    format!("В Discord и играх выбери микрофон «{name}»."),
+                    tr!("In Discord and games choose the microphone \"{}\".", name),
                 );
             }
         });
         card(ui, |ui| {
             let model = &mut own.dsp.denoise.model;
             let line = ui.horizontal(|ui| {
-                ui.label("Шумодав");
+                ui.label(tr!("Denoiser"));
                 ui.add_space(70.0);
                 let models = [
-                    (DenoiseModel::Strong, "Сильный"),
-                    (DenoiseModel::Light, "Лёгкий"),
+                    (DenoiseModel::Strong, tr!("Strong")),
+                    (DenoiseModel::Light, tr!("Light")),
                 ];
                 segments(ui, model, &models);
             });
             explain(
                 ui,
                 &line.response,
-                "Сильный глушит клавиатуру и мышь. Лёгкий бережёт процессор и на 20 мс быстрее.",
+                tr!(
+                    "Strong removes the keyboard and the mouse. Light saves the processor and is 20 ms faster."
+                ),
             );
-            let level = switch(ui, "Ровная громкость", &mut own.dsp.level.enabled);
+            let level = switch(ui, tr!("Steady volume"), &mut own.dsp.level.enabled);
             explain(
                 ui,
                 &level,
-                "Сама делает тихий микрофон громче. Лучше не выключать.",
+                tr!("Makes a quiet microphone louder by itself. Better leave it on."),
             );
-            let start = switch(ui, "Запускать с Windows", &mut autostart);
-            explain(ui, &start, "Сразу в трей и со звуком.");
+            let start = switch(ui, tr!("Start with Windows"), &mut autostart);
+            explain(ui, &start, tr!("Straight to the tray and with sound."));
             knob(
                 ui,
-                "Против щелчков",
-                "Если в игре слышны щелчки, прибавь. Меньше: ниже задержка.",
+                tr!("Click guard"),
+                tr!("If you hear clicks in a game, add more. Less means lower latency."),
                 Slider::new(&mut own.buffer_ms, 3.0..=40.0)
                     .step_by(1.0)
-                    .suffix(" мс"),
+                    .custom_formatter(|v, _| tr!("{} ms", format!("{v:.0}"))),
             );
             changed = start.clicked();
         });
@@ -699,64 +762,76 @@ impl Window {
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
             ui.horizontal(|ui| {
-                if ui.button(format!("Версия {}", update::CURRENT)).clicked() {
+                if ui.button(tr!("Version {}", update::CURRENT)).clicked() {
                     self.ask(Request::CheckUpdates);
                     self.open(Page::Versions);
                 }
+                // Its own name in its own language: people look for what they can read.
+                let (name, other) = match lang::current() {
+                    Lang::Russian => ("English", Lang::English),
+                    Lang::English => ("Русский", Lang::Russian),
+                };
+                if ui.button(name).clicked() {
+                    self.settings.language = Some(other);
+                }
                 if let Some(s) = &self.state.stats {
                     let load = s.load * 100.0;
-                    let text = format!("{load:.0}% одного ядра · сбоев {}", s.glitches);
+                    let text = tr!("{}% core · {} glitches", format!("{load:.0}"), s.glitches);
                     ui.colored_label(MUTED, text);
                 }
             });
             ui.horizontal(|ui| {
-                if ui.button("Найти устройства").clicked() {
+                if ui.button(tr!("Find devices")).clicked() {
                     self.ask(Request::RescanDevices);
                 }
                 if self.settings.missing_standard().next().is_some()
-                    && ui.button("Вернуть профили").clicked()
+                    && ui.button(tr!("Restore profiles")).clicked()
                 {
                     self.settings.restore_standard();
                 }
             });
             hint_ui(
                 ui,
-                "Крестик прячет окно в трей, микрофон продолжает работать.",
+                tr!("Closing the window hides it in the tray, the microphone keeps working."),
             );
         });
     }
 
     fn versions_ui(&mut self, ui: &mut egui::Ui) {
-        if header(ui, "Версии") {
+        if header(ui, tr!("Versions")) {
             self.open(Page::Settings);
             return;
         }
         ui.add_space(4.0);
         let updates = self.state.updates.clone();
         let mut install = None;
-        // Полоска занимает место подсказки, список не прыгает.
+        // The bar takes the place of the hint, so the list does not jump.
         match &updates.stage {
             Stage::Loading(part) => {
-                ui.colored_label(MUTED, format!("Загружаю… {:.0}%", part * 100.0));
+                ui.colored_label(
+                    MUTED,
+                    tr!("Downloading… {}%", format!("{:.0}", part * 100.0)),
+                );
                 bar(ui, *part, SLIME);
             }
-            Stage::Ready => _ = ui.colored_label(MUTED, "Перезапускаю…"),
+            Stage::Ready => _ = ui.colored_label(MUTED, tr!("Restarting…")),
             Stage::Failed(reason) => _ = ui.colored_label(RED, reason),
             Stage::Checking if updates.releases.is_empty() => {
-                ui.colored_label(MUTED, "Ищу версии…");
+                ui.colored_label(MUTED, tr!("Looking for versions…"));
             }
             Stage::Idle if updates.releases.is_empty() => {
-                ui.colored_label(MUTED, "На GitHub пока нет версий.");
+                ui.colored_label(MUTED, tr!("There are no versions on GitHub yet."));
             }
             _ => {
-                let text = "Программа перезапустится, звук прервётся на пару секунд. \
-                            Настройки и профили останутся.";
+                let text = tr!(
+                    "The program will restart and the sound will stop for a few seconds. Your settings and profiles will stay."
+                );
                 ui.colored_label(MUTED, text);
             }
         }
         ui.add_space(6.0);
         if updates.releases.is_empty() {
-            if !updates.busy() && ui.button("Проверить ещё раз").clicked() {
+            if !updates.busy() && ui.button(tr!("Check again")).clicked() {
                 self.ask(Request::CheckUpdates);
             }
             return;
@@ -766,12 +841,12 @@ impl Window {
                 card(ui, |ui| {
                     row(ui, &release.version, |ui| {
                         if release.version == update::CURRENT {
-                            ui.colored_label(MUTED, "Стоит сейчас");
+                            ui.colored_label(MUTED, tr!("Installed"));
                         } else {
                             let newer = release.is_newer();
                             let (text, fill) = match newer {
-                                true => ("Обновить", LIGHT),
-                                false => ("Вернуть", CONTROL),
+                                true => (tr!("Update"), LIGHT),
+                                false => (tr!("Go back"), CONTROL),
                             };
                             let button = ui.add_enabled(!updates.busy(), filled(text, fill));
                             if button.clicked() {
@@ -792,10 +867,11 @@ impl Window {
 impl eframe::App for Window {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.receive(ctx);
+        lang::set(self.settings.language);
         self.settings.keep_profile();
         self.send_changes(ctx.input(|i| i.pointer.any_down()));
 
-        // Без звука окно спит. Не в фокусе (идёт игра) обновляемся раз в секунду.
+        // Without sound the window sleeps. Without focus (a game is running) it updates once a second.
         if self.state.sound_on {
             let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
             let pause = Duration::from_millis(if focused { 66 } else { 1000 });
@@ -830,32 +906,32 @@ fn quality_ui(ui: &mut egui::Ui, e: &mut Effects) {
     let v = &mut e.voice;
     knob(
         ui,
-        "Бас",
-        "Вправо: голос ниже и солиднее. Влево: меньше гула и бубнения.",
+        tr!("Bass"),
+        tr!("Right: a lower, fuller voice. Left: less boom and mumbling."),
         around_zero(&mut v.bass_db),
     );
     knob(
         ui,
-        "Чёткость",
-        "Вправо: слова разборчивее. Влево: мягче и глуше.",
+        tr!("Clarity"),
+        tr!("Right: words are easier to understand. Left: softer and duller."),
         around_zero(&mut v.clarity_db),
     );
     knob(
         ui,
-        "Плотность",
-        "Тихие слова громче, крики тише. Много: голос как у диктора на радио.",
+        tr!("Density"),
+        tr!("Quiet words get louder, shouts get quieter. A lot: like a radio host."),
         percent(&mut v.density),
     );
     knob(
         ui,
-        "Мягкие «с», «ш»",
-        "Убирает свист, если шипящие режут ухо.",
+        tr!("Soft \"s\" and \"sh\""),
+        tr!("Removes the whistle if hissing sounds hurt your ears."),
         percent(&mut v.soften),
     );
     knob(
         ui,
-        "Громкость",
-        "Насколько громко тебя слышат. Слишком громкое сглаживается, а не хрипит.",
+        tr!("Volume"),
+        tr!("How loud you are for other people. Too loud gets smoothed, not distorted."),
         around_zero(&mut v.volume_db),
     );
 }
@@ -864,82 +940,82 @@ fn fun_ui(ui: &mut egui::Ui, e: &mut Effects) {
     let v = &mut e.voice;
     knob(
         ui,
-        "Высота голоса",
-        "Вправо: писклявый, как от гелия. Влево: низкий, как у монстра.",
+        tr!("Voice pitch"),
+        tr!("Right: squeaky, like helium. Left: low, like a monster."),
         around_zero(&mut v.pitch),
     );
     knob(
         ui,
-        "Робот",
-        "Металлический голос на одной ноте.",
+        tr!("Robot"),
+        tr!("A metallic voice on one note."),
         percent(&mut v.robot),
     );
     knob(
         ui,
-        "Эхо",
-        "Слова повторяются, как в горах.",
+        tr!("Echo"),
+        tr!("Words repeat, like in the mountains."),
         percent(&mut v.echo),
     );
     knob(
         ui,
-        "Комната",
-        "Немного: обычная комната. Много: пустой зал или пещера.",
+        tr!("Room"),
+        tr!("A little: a normal room. A lot: an empty hall or a cave."),
         percent(&mut v.room),
     );
 }
 
 fn headset_ui(ui: &mut egui::Ui, e: &mut Effects) {
     let h = &mut e.headset;
-    let on = switch(ui, "Звук дешёвой гарнитуры", &mut h.enabled);
+    let on = switch(ui, tr!("Cheap headset sound"), &mut h.enabled);
     explain(
         ui,
         &on,
-        "Как в скайпе 2010-х: хрип, шипение и звук из коробки.",
+        tr!("Like Skype in the 2010s: rasp, hiss and sound from a box."),
     );
     if !h.enabled {
         return;
     }
     knob(
         ui,
-        "Всё плохо",
-        "Главная ручка: разом усиливает или ослабляет всё остальное.",
+        tr!("How bad"),
+        tr!("The main knob: makes everything below stronger or weaker at once."),
         percent(&mut h.badness),
     );
     knob(
         ui,
-        "Хрип",
-        "Будто орёшь в микрофон вплотную.",
+        tr!("Rasp"),
+        tr!("As if you shout right into the microphone."),
         Slider::new(&mut h.drive_db, 0.0..=40.0).step_by(1.0),
     );
     knob(
         ui,
-        "Коробка",
-        "Гнусавость, как из пластикового корпуса.",
+        tr!("Box"),
+        tr!("A nasal sound, like from a plastic case."),
         Slider::new(&mut h.nasal_db, 0.0..=18.0).step_by(1.0),
     );
     knob(
         ui,
-        "Шипение",
-        "Постоянное «ш-ш-ш» на фоне.",
+        tr!("Hiss"),
+        tr!("A constant \"shhh\" in the background."),
         percent(&mut h.hiss),
     );
     knob(
         ui,
-        "Гул",
-        "Низкое гудение на фоне, как от плохого провода.",
+        tr!("Hum"),
+        tr!("A low hum in the background, like from a bad wire."),
         percent(&mut h.hum),
     );
     knob(
         ui,
-        "Связь",
-        "Влево: цифровой скрежет, как при плохом интернете.",
+        tr!("Connection"),
+        tr!("Left: digital grinding, like on bad internet."),
         Slider::new(&mut h.lofi_rate_hz, 4000.0..=48_000.0)
             .logarithmic(true)
-            .custom_formatter(|v, _| format!("{:.0}к", v / 1000.0)),
+            .custom_formatter(|v, _| tr!("{}k", format!("{:.0}", v / 1000.0))),
     );
 }
 
-/// Что сделать с профилем в списке.
+/// What to do with a profile in the list.
 enum Action {
     Select,
     Tune,
@@ -949,20 +1025,20 @@ enum Action {
     Remove,
 }
 
-/// Меню по правой кнопке. Удаление спрятано на шаг глубже, чтобы не нажать случайно.
+/// The right click menu. Delete is one step deeper, so that nobody hits it by accident.
 fn profile_menu(ui: &mut egui::Ui) -> Option<Action> {
     let mut chosen = None;
     for (text, action) in [
-        ("Настроить", Action::Tune),
-        ("Переименовать", Action::StartRename),
-        ("Сделать копию", Action::Copy),
+        (tr!("Tune"), Action::Tune),
+        (tr!("Rename"), Action::StartRename),
+        (tr!("Make a copy"), Action::Copy),
     ] {
         if ui.button(text).clicked() {
             chosen = Some(action);
         }
     }
-    ui.menu_button("Удалить", |ui| {
-        let sure = ui.button(RichText::new("Точно удалить").color(RED));
+    ui.menu_button(tr!("Delete"), |ui| {
+        let sure = ui.button(RichText::new(tr!("Yes, delete")).color(RED));
         if sure.clicked() {
             chosen = Some(Action::Remove);
         }
@@ -970,7 +1046,7 @@ fn profile_menu(ui: &mut egui::Ui) -> Option<Action> {
     chosen
 }
 
-/// Имя правится прямо в списке. `true`: ввод закончен. Esc оставляет прежнее имя.
+/// Edits the name right in the list. `true`: typing is over. Esc keeps the old name.
 fn rename_ui(ui: &mut egui::Ui, renaming: &mut Renaming) -> bool {
     let edit = egui::TextEdit::singleline(&mut renaming.name)
         .background_color(BACK)
@@ -984,7 +1060,7 @@ fn rename_ui(ui: &mut egui::Ui, renaming: &mut Renaming) -> bool {
     }
     let done = edit.lost_focus();
     if done && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-        renaming.name.clear(); // пустое имя не принимается
+        renaming.name.clear(); // an empty name is not accepted
     }
     done
 }
@@ -993,14 +1069,14 @@ fn icons() -> FontFamily {
     FontFamily::Name("icons".into())
 }
 
-/// Цвета, шрифты и отступы всего окна.
+/// Colours, fonts and spacing of the whole window.
 fn paint(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
     let mut fonts = egui::FontDefinitions::default();
     let usual = fonts.families[&FontFamily::Proportional].clone();
     fonts.families.insert(icons(), usual);
     for (name, file, family) in [
-        // Родной шрифт Windows: в стандартном egui нет стрелок, и он шире.
+        // The native Windows font: the standard egui font has no arrows and is wider.
         ("segoe", "segoeui.ttf", FontFamily::Proportional),
         ("symbols", "segmdl2.ttf", icons()),
     ] {
@@ -1045,14 +1121,14 @@ fn paint(ctx: &egui::Context) {
     });
 }
 
-/// Пояснение к тому, что под мышью или выбрано с клавиатуры. Покажет его `hint_ui`.
+/// A hint for what is under the mouse or selected with the keyboard. `hint_ui` shows it.
 fn explain(ui: &egui::Ui, response: &egui::Response, tip: &'static str) {
     if ui.rect_contains_pointer(response.rect) || response.has_focus() {
         ui.data_mut(|d| d.insert_temp(egui::Id::unique("hint"), tip));
     }
 }
 
-/// Строка пояснений. Место под неё есть всегда, поэтому страница не прыгает.
+/// The hint line. It always has its place, so the page does not jump.
 fn hint_ui(ui: &mut egui::Ui, idle: &str) {
     let tip = ui.data_mut(|d| d.remove_temp::<&'static str>(egui::Id::unique("hint")));
     let size = egui::vec2(ui.available_width(), 46.0);
@@ -1074,10 +1150,10 @@ fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
         });
 }
 
-/// Заголовок страницы. `true`: нажали «назад».
+/// Page header. `true`: "back" was pressed.
 fn header(ui: &mut egui::Ui, title: &str) -> bool {
     ui.horizontal(|ui| {
-        let back = icon_button(ui, icon::BACK, "Назад").clicked();
+        let back = icon_button(ui, icon::BACK, tr!("Back")).clicked();
         ui.label(RichText::new(title).size(17.0));
         back
     })
@@ -1096,7 +1172,7 @@ fn icon_button(ui: &mut egui::Ui, icon: &str, name: &str) -> egui::Response {
 
 const SLIME_SIZE: egui::Vec2 = egui::vec2(105.0, 96.0);
 
-/// Тот же слизень, что на иконке. `awake`: 0 спит, 1 бодр. `mouth`: насколько открыт рот, 0..1.
+/// The same slime as on the icon. `awake`: 0 sleeps, 1 is awake. `mouth`: how open it is, 0..1.
 fn paint_slime(painter: &egui::Painter, center: egui::Pos2, body: Color32, awake: f32, mouth: f32) {
     let [left, top, w, h, r] = icon::SHAPE;
     let scale = SLIME_SIZE.x / w;
@@ -1107,7 +1183,7 @@ fn paint_slime(painter: &egui::Painter, center: egui::Pos2, body: Color32, awake
         painter.rect_filled(rect, r.min(h / 2.0) * scale, color);
     };
     draw([left, top, w, h, r], body);
-    // Глаза и рот сжимаются к своей середине: закрыты они просто чёрточки.
+    // The eyes and the mouth shrink to their middle: when closed, they are just lines.
     let squeeze = |[x, y, w, h, r]: [f32; 5], height: f32, width: f32| {
         [
             x + (w - width) / 2.0,
@@ -1131,7 +1207,7 @@ fn human_date(date: &str) -> String {
     date.split('-').rev().collect::<Vec<_>>().join(".")
 }
 
-/// На светлом фоне текст тёмный.
+/// Dark text on a light background.
 fn ink(fill: Color32) -> Color32 {
     if fill == LIGHT { BACK } else { TEXT }
 }
@@ -1157,11 +1233,11 @@ fn chip(ui: &mut egui::Ui, text: &str, chosen: bool) -> egui::Response {
     response
 }
 
-/// Переключатель на всю ширину: выбран ровно один вариант.
+/// A switch across the whole width: exactly one option is selected.
 fn segments<T: Copy + PartialEq>(ui: &mut egui::Ui, value: &mut T, all: &[(T, &str)]) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        // Делим место по длине подписей, иначе длинная не влезет.
+        // Share the space by label length, or a long label does not fit.
         let letters: usize = all.iter().map(|(_, text)| text.chars().count() + 4).sum();
         let free = ui.available_width() - 4.0 * (all.len() - 1) as f32;
         for (item, text) in all {
@@ -1180,7 +1256,7 @@ fn segments<T: Copy + PartialEq>(ui: &mut egui::Ui, value: &mut T, all: &[(T, &s
     });
 }
 
-/// Подпись слева, управление справа. Внутри `add` порядок справа налево.
+/// Label on the left, controls on the right. Inside `add` the order is right to left.
 fn row<R>(ui: &mut egui::Ui, text: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.horizontal(|ui| {
         ui.label(text);
@@ -1190,7 +1266,7 @@ fn row<R>(ui: &mut egui::Ui, text: &str, add: impl FnOnce(&mut egui::Ui) -> R) -
     .inner
 }
 
-/// Строка с переключателем. Нажимать можно на всю строку.
+/// A row with a switch. A click anywhere in the row works.
 fn switch(ui: &mut egui::Ui, text: &str, on: &mut bool) -> egui::Response {
     let size = egui::vec2(ui.available_width(), 28.0);
     let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -1226,7 +1302,7 @@ fn switch(ui: &mut egui::Ui, text: &str, on: &mut bool) -> egui::Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Настройка в одну строку: подпись, ползунок, значение.
+/// A setting in one row: label, slider, value.
 fn knob(ui: &mut egui::Ui, text: &str, tip: &'static str, slider: Slider) {
     let line = ui.horizontal(|ui| {
         ui.set_min_height(36.0);
@@ -1249,7 +1325,7 @@ fn percent(value: &mut f32) -> Slider<'_> {
         .custom_parser(|s| Some(s.trim().trim_end_matches('%').trim().parse::<f64>().ok()? / 100.0))
 }
 
-/// Больше или меньше обычного: ноль посередине.
+/// More or less than normal: zero is in the middle.
 fn around_zero(value: &mut f32) -> Slider<'_> {
     Slider::new(value, -12.0..=12.0)
         .step_by(0.5)
@@ -1263,7 +1339,7 @@ fn around_zero(value: &mut f32) -> Slider<'_> {
         })
 }
 
-/// Пик в долю шкалы: от -60 до 0 дБ.
+/// A peak as a part of the scale: from -60 to 0 dB.
 fn loudness(peak: f32) -> f32 {
     (20.0 * peak.max(1e-6).log10() / 60.0 + 1.0).clamp(0.0, 1.0)
 }
@@ -1276,13 +1352,13 @@ fn bar(ui: &mut egui::Ui, part: f32, color: Color32) {
     ui.painter().rect_filled(filled, 3.0, color);
 }
 
-/// «Микрофон (4- USB Microphone)» → «USB Microphone».
+/// "Microphone (4- USB Microphone)" → "USB Microphone".
 fn short_name(name: &str) -> &str {
     let inner = name
         .split_once('(')
         .and_then(|(_, rest)| rest.strip_suffix(')'))
         .unwrap_or(name);
-    // Windows нумерует одинаковые устройства: «4- ».
+    // Windows numbers identical devices: "4- ".
     match inner.split_once("- ") {
         Some((n, rest)) if n.chars().all(|c| c.is_ascii_digit()) => rest,
         _ => inner,
@@ -1298,11 +1374,11 @@ fn picker(
     auto: Option<&str>,
 ) {
     let current = match selected {
-        None => auto.map_or("Не найдено", short_name),
+        None => auto.map_or(tr!("Not found"), short_name),
         Some(id) => devices
             .iter()
             .find(|d| d.id == *id)
-            .map_or("Отключено", |d| short_name(&d.name)),
+            .map_or(tr!("Disconnected"), |d| short_name(&d.name)),
     };
     let line = ui.horizontal(|ui| {
         ui.label(label);
@@ -1312,7 +1388,7 @@ fn picker(
                 .truncate()
                 .selected_text(current)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(selected, None, "Выбрать автоматически");
+                    ui.selectable_value(selected, None, tr!("Choose automatically"));
                     for d in devices {
                         ui.selectable_value(selected, Some(d.id.clone()), &d.name);
                     }
@@ -1348,18 +1424,18 @@ mod tests {
                 ..Default::default()
             };
             let mut output = ctx.run_ui(input, |ui| {
-                knob(ui, "Бас", "Голос ниже", around_zero(&mut 0.0));
-                hint_ui(ui, "Наведи");
+                knob(ui, "Bass", "Lower voice", around_zero(&mut 0.0));
+                hint_ui(ui, "Point");
             });
             output.textures_delta.clear();
             seen = format!("{:?}", output.shapes);
         }
-        assert!(seen.contains("Бас"), "нет подписи");
-        assert!(seen.contains("Голос ниже"), "нет пояснения");
-        assert!(!seen.contains("Наведи"));
+        assert!(seen.contains("Bass"), "no label");
+        assert!(seen.contains("Lower voice"), "no hint");
+        assert!(!seen.contains("Point"));
     }
 
-    /// Главная страница, в которую тест тычет мышью и печатает.
+    /// A page that the test clicks and types into.
     struct Hands {
         ctx: egui::Context,
         window: Window,
@@ -1383,7 +1459,7 @@ mod tests {
         }
 
         fn act(&mut self, events: Vec<egui::Event>) {
-            // Меню проявляется не сразу, поэтому после событий даём ещё несколько кадров.
+            // A menu does not appear at once, so after the events we run a few more frames.
             let quiet = std::iter::repeat_n(vec![], 8);
             for events in events.into_iter().map(|e| vec![e]).chain(quiet) {
                 self.time += 0.05;
@@ -1414,7 +1490,7 @@ mod tests {
         fn click(&mut self, text: &str, button: egui::PointerButton) {
             let pos = self
                 .find(text)
-                .unwrap_or_else(|| panic!("не видно «{text}»"));
+                .unwrap_or_else(|| panic!("not on the page: {text}"));
             let press = |pressed| egui::Event::PointerButton {
                 pos,
                 button,
@@ -1449,53 +1525,55 @@ mod tests {
         use egui::{Key, Modifiers, PointerButton::*};
         let mut hands = Hands::new();
 
-        hands.click("Скайп 2011", Secondary);
-        hands.click("Переименовать", Primary);
+        hands.click("Skype 2011", Secondary);
+        hands.click("Rename", Primary);
         hands.key(Key::A, Modifiers::COMMAND);
-        hands.act(vec![egui::Event::Text("Дед".into())]);
+        hands.act(vec![egui::Event::Text("Grandpa".into())]);
         hands.key(Key::Enter, Modifiers::NONE);
-        assert_eq!(hands.names(), ["Дед", "Школьник в CS 1.6", "Рация"]);
-        assert_eq!(hands.window.settings.profile, "", "голос не переключился");
+        assert_eq!(hands.names(), ["Grandpa", "CS 1.6 kid", "Walkie-talkie"]);
+        assert_eq!(
+            hands.window.settings.profile, "",
+            "the voice did not switch"
+        );
 
-        hands.click("Дед", Secondary);
-        hands.click("Переименовать", Primary);
+        hands.click("Grandpa", Secondary);
+        hands.click("Rename", Primary);
         hands.act(vec![egui::Event::Text("!".into())]);
         hands.key(Key::Escape, Modifiers::NONE);
-        assert_eq!(hands.names()[0], "Дед", "Esc отменяет");
+        assert_eq!(hands.names()[0], "Grandpa", "Esc cancels");
 
-        hands.click("Рация", Secondary);
-        hands.click("Удалить", Primary);
-        assert_eq!(hands.names().len(), 3, "сначала спрашивает");
-        hands.click("Точно удалить", Primary);
-        assert_eq!(hands.names(), ["Дед", "Школьник в CS 1.6"]);
+        hands.click("Walkie-talkie", Secondary);
+        hands.click("Delete", Primary);
+        assert_eq!(hands.names().len(), 3, "asks first");
+        hands.click("Yes, delete", Primary);
+        assert_eq!(hands.names(), ["Grandpa", "CS 1.6 kid"]);
 
-        hands.click("Дед", Secondary);
-        hands.click("Сделать копию", Primary);
-        assert_eq!(hands.names(), ["Дед", "Дед 2", "Школьник в CS 1.6"]);
-        assert_eq!(hands.window.settings.profile, "Дед 2");
-        assert!(hands.find("Сделать копию").is_none(), "меню закрылось");
+        hands.click("Grandpa", Secondary);
+        hands.click("Make a copy", Primary);
+        assert_eq!(hands.names(), ["Grandpa", "Grandpa 2", "CS 1.6 kid"]);
+        assert_eq!(hands.window.settings.profile, "Grandpa 2");
+        assert!(hands.find("Make a copy").is_none(), "the menu closed");
 
-        hands.click("Дед", Secondary);
-        hands.click("Настроить", Primary);
+        hands.click("Grandpa", Secondary);
+        hands.click("Tune", Primary);
         assert!(hands.window.page == Page::Voice);
-        assert_eq!(hands.window.settings.profile, "Дед");
+        assert_eq!(hands.window.settings.profile, "Grandpa");
     }
 
     #[test]
     fn update_and_rollback_are_one_click_away() {
         use crate::update::Release;
         let mut hands = Hands::new();
-        assert!(hands.find("Обновить до 99.0.0").is_none());
+        assert!(hands.find("Update to 99.0.0").is_none());
         hands.window.state.updates.releases = ["99.0.0", update::CURRENT, "0.0.1"]
             .map(Release::sample)
             .into();
         hands.act(vec![]);
-        hands.click("Обновить до 99.0.0", egui::PointerButton::Primary);
+        hands.click("Update to 99.0.0", egui::PointerButton::Primary);
         assert!(hands.window.page == Page::Versions);
         hands.act(vec![]);
-        for text in ["Обновить", "Стоит сейчас", "Вернуть", "23.12.2026"]
-        {
-            assert!(hands.find(text).is_some(), "нет «{text}»");
+        for text in ["Update", "Installed", "Go back", "23.12.2026"] {
+            assert!(hands.find(text).is_some(), "not on the page: {text}");
         }
     }
 
@@ -1505,7 +1583,7 @@ mod tests {
             ("Микрофон (4- USB Microphone)", "USB Microphone"),
             ("Динамики (Realtek(R) Audio)", "Realtek(R) Audio"),
             ("Наушники (Bluetooth Headset)", "Bluetooth Headset"),
-            ("Просто имя", "Просто имя"),
+            ("Just a name", "Just a name"),
         ] {
             assert_eq!(short_name(full), short);
         }

@@ -18,14 +18,14 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1"
 toml = "1"
 tray-icon = { version = "0.27", default-features = false }
-windows = { version = "0.62", features = ["Foundation", "Security_Cryptography_Core", "Storage_Streams", "Web_Http_Filters", "Web_Http_Headers", "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia", "Win32_Security", "Win32_System_Com", "Win32_System_Threading"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_Security"] }
+windows = { version = "0.62", features = ["Foundation", "Security_Cryptography_Core", "Storage_Streams", "Web_Http_Filters", "Web_Http_Headers", "Win32_Media_Audio", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia", "Win32_Security", "Win32_System_Com", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_Security"] }
 
-# Значок программы.
+# Program icon.
 [build-dependencies]
 winresource = "0.1"
 
-# Только для примеров.
+# Only for the examples.
 [dev-dependencies]
 hound = "3"
 
@@ -33,12 +33,12 @@ hound = "3"
 lto = "thin"
 codegen-units = 1
 
-# Обработка звука без оптимизаций слишком медленная даже для отладки.
+# Sound processing without optimizations is too slow even for debugging.
 [profile.dev]
 opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
 
-# Библиотеки нейросети в один поток собираются больше шести минут.
+# With one codegen unit the neural network libraries take more than six minutes to build.
 [profile.release.package."*"]
 codegen-units = 16

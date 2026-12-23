@@ -1,0 +1,193 @@
+# Russian text of the program: English = Russian. {} takes values in the same order.
+# A line that is missing here is shown in English.
+
+# Main page
+Settings = Настройки
+Update to {} = Обновить до {}
+Remove noise = Убирать шум
+Microphone is off = Микрофон выключен
+People can hear you = Тебя слышно
+The sound goes nowhere = Звук никуда не идёт
+No sound = Нет звука
+Microphone = Микрофон
+Latency {} ms = Задержка {} мс
+Click to turn on = Нажми, чтобы включить
+Voice = Голос
+Tune = Настроить
+right click: menu = правый клик: меню
+Normal = Обычный
+Tune for my voice = Подстроить под мой голос
+Hearing myself = Слышу себя
+Hear myself = Слышать себя
+Your voice with effects in your headphones. With speakers the microphone will howl. = Твой голос с эффектами в наушниках. С колонками микрофон засвистит.
+Rename = Переименовать
+Make a copy = Сделать копию
+Delete = Удалить
+Yes, delete = Точно удалить
+
+# VB-CABLE
+Other programs get your voice through the free VB-CABLE by VB-Audio. = Голос попадает в другие программы через бесплатный VB-CABLE от VB-Audio.
+Install VB-CABLE = Установить VB-CABLE
+Downloading VB-CABLE… {}% = Загружаю VB-CABLE… {}%
+Allow the installer to start, then press "Install Driver" in its window. = Разреши запуск установщика и нажми в его окне «Install Driver».
+VB-CABLE is installed. If the cable does not appear, restart the computer. = VB-CABLE установлен. Если кабель не появился, перезагрузи компьютер.
+VB-CABLE is installed. If the computer went silent, choose your headphones as the output again. = VB-CABLE установлен. Если звук компьютера пропал, снова выбери наушники как выход.
+Open the site = Открыть сайт
+Turn on "CABLE Input" in Windows = Включи «CABLE Input» в Windows
+Open sound settings = Открыть настройки звука
+cannot open: {} = не открылось: {}
+VB-CABLE on the site has changed, install it from there = VB-CABLE на сайте изменился, установи его оттуда
+cannot unpack VB-CABLE = не распаковался VB-CABLE
+the installer did not start = установщик не запустился
+
+# Voice page
+Back = Назад
+Quality = Качество
+Effects = Эффекты
+Old microphone = Старый микрофон
+Tune automatically = Подобрать автоматически
+You say one phrase, and the program sets up the "My voice" profile. = Скажешь одну фразу, и программа сама настроит профиль «Мой голос».
+Reset = Сбросить
+Return the profile to its first state. = Вернуть профиль к начальному виду.
+Point at a setting to see what it does. = Наведи на настройку, и здесь появится пояснение.
+Profile name. Click to change it. = Имя профиля. Нажми, чтобы изменить.
+Delete? = Удалить?
+Delete the profile = Удалить профиль
+Bass = Бас
+Right: a lower, fuller voice. Left: less boom and mumbling. = Вправо: голос ниже и солиднее. Влево: меньше гула и бубнения.
+Clarity = Чёткость
+Right: words are easier to understand. Left: softer and duller. = Вправо: слова разборчивее. Влево: мягче и глуше.
+Density = Плотность
+Quiet words get louder, shouts get quieter. A lot: like a radio host. = Тихие слова громче, крики тише. Много: голос как у диктора на радио.
+Soft "s" and "sh" = Мягкие «с», «ш»
+Removes the whistle if hissing sounds hurt your ears. = Убирает свист, если шипящие режут ухо.
+Volume = Громкость
+How loud you are for other people. Too loud gets smoothed, not distorted. = Насколько громко тебя слышат. Слишком громкое сглаживается, а не хрипит.
+Voice pitch = Высота голоса
+Right: squeaky, like helium. Left: low, like a monster. = Вправо: писклявый, как от гелия. Влево: низкий, как у монстра.
+Robot = Робот
+A metallic voice on one note. = Металлический голос на одной ноте.
+Echo = Эхо
+Words repeat, like in the mountains. = Слова повторяются, как в горах.
+Room = Комната
+A little: a normal room. A lot: an empty hall or a cave. = Немного: обычная комната. Много: пустой зал или пещера.
+Cheap headset sound = Звук дешёвой гарнитуры
+Like Skype in the 2010s: rasp, hiss and sound from a box. = Как в скайпе 2010-х: хрип, шипение и звук из коробки.
+How bad = Всё плохо
+The main knob: makes everything below stronger or weaker at once. = Главная ручка: разом усиливает или ослабляет всё остальное.
+Rasp = Хрип
+As if you shout right into the microphone. = Будто орёшь в микрофон вплотную.
+Box = Коробка
+A nasal sound, like from a plastic case. = Гнусавость, как из пластикового корпуса.
+Hiss = Шипение
+A constant "shhh" in the background. = Постоянное «ш-ш-ш» на фоне.
+Hum = Гул
+A low hum in the background, like from a bad wire. = Низкое гудение на фоне, как от плохого провода.
+Connection = Связь
+Left: digital grinding, like on bad internet. = Влево: цифровой скрежет, как при плохом интернете.
+{}k = {}к
+
+# Calibration
+My voice = Мой голос
+Say it out loud = Скажи вслух
+Hi, can you hear me? I am joining now, please wait a couple of seconds. = Привет, меня слышно? Сейчас зайду, подождите пару секунд.
+The microphone is off. = Микрофон выключен.
+Turn the microphone on = Включить микрофон
+Start = Начать
+Listening… = Слушаю…
+Done = Готово
+Turn on "Hear myself" and compare: = Сравни, включив «Слышать себя»:
+Before = Было
+After = Стало
+Good = Хорошо
+It did not work = Не получилось
+Try again = Ещё раз
+Your voice is almost silent. Check the microphone in the settings and say the phrase again. = Почти не слышно голоса. Проверь микрофон в настройках и скажи фразу ещё раз.
+Your voice lacked bass, added some = Голосу не хватало баса, добавил
+Removed extra bass and boom = Убрал лишний бас и гул
+Made the words clearer = Сделал слова разборчивее
+Softened the harshness = Смягчил резкость
+Softened "s" and "sh" = Смягчил «с» и «ш»
+Evened out quiet and loud words = Выровнял тихие и громкие слова
+The microphone is overloaded: move back or lower its volume in Windows = Микрофон перегружается: отодвинься или убавь его громкость в Windows
+It is noisy around: put the microphone closer to your mouth = Вокруг шумно: поставь микрофон ближе ко рту
+
+# Settings page
+Your real microphone. = Твой настоящий микрофон.
+Headphones = Наушники
+Where "Hear myself" plays. = Куда играет «Слышать себя».
+Output = Выход
+The virtual cable that other programs take the sound from. = Виртуальный кабель, из которого звук забирают другие программы.
+In Discord and games choose the microphone "{}". = В Discord и играх выбери микрофон «{}».
+Denoiser = Шумодав
+Strong = Сильный
+Light = Лёгкий
+Strong removes the keyboard and the mouse. Light saves the processor and is 20 ms faster. = Сильный глушит клавиатуру и мышь. Лёгкий бережёт процессор и на 20 мс быстрее.
+Steady volume = Ровная громкость
+Makes a quiet microphone louder by itself. Better leave it on. = Сама делает тихий микрофон громче. Лучше не выключать.
+Start with Windows = Запускать с Windows
+Straight to the tray and with sound. = Сразу в трей и со звуком.
+Click guard = Против щелчков
+If you hear clicks in a game, add more. Less means lower latency. = Если в игре слышны щелчки, прибавь. Меньше: ниже задержка.
+{} ms = {} мс
+Version {} = Версия {}
+{}% core · {} glitches = {}% ядра · сбоев {}
+Find devices = Найти устройства
+Restore profiles = Вернуть профили
+Closing the window hides it in the tray, the microphone keeps working. = Крестик прячет окно в трей, микрофон продолжает работать.
+Not found = Не найдено
+Disconnected = Отключено
+Choose automatically = Выбрать автоматически
+
+# Versions page
+Versions = Версии
+Downloading… {}% = Загружаю… {}%
+Restarting… = Перезапускаю…
+Looking for versions… = Ищу версии…
+There are no versions on GitHub yet. = На GitHub пока нет версий.
+The program will restart and the sound will stop for a few seconds. Your settings and profiles will stay. = Программа перезапустится, звук прервётся на пару секунд. Настройки и профили останутся.
+Check again = Проверить ещё раз
+Installed = Стоит сейчас
+Update = Обновить
+Go back = Вернуть
+the previous version was not restored = прежняя версия не вернулась
+the version did not start, the previous one is still here = версия не запустилась, осталась прежняя
+cannot read the answer from GitHub = непонятный ответ GitHub
+the file was damaged on the way, try again = файл повреждён при загрузке, попробуй ещё раз
+no connection = нет связи
+the server returned error {} = сервер ответил ошибкой {}
+the connection was lost = связь прервалась
+the file is larger than expected = файл больше, чем должен быть
+cannot write to the folder {} = нельзя записать в папку {}
+the file {} is in use = занят файл {}
+
+# Tray
+Open = Открыть
+Quit = Выход
+
+# Standard profiles
+Skype 2011 = Скайп 2011
+CS 1.6 kid = Школьник в CS 1.6
+Walkie-talkie = Рация
+New profile = Новый профиль
+
+# Problems
+no headphones found = наушники не найдены
+choose other headphones in the settings = выбери в настройках другие наушники
+Cannot play your voice: {} = Себя не послушать: {}
+The sound stopped: {} = Звук прервался: {}
+The headphones disconnected: {} = Наушники отключились: {}
+Cannot read the device list: {} = Не читается список устройств: {}
+no microphone found = микрофон не найден
+cannot change autostart = не меняется автозапуск
+cannot open the output = не открывается выход
+cannot load the denoiser = не загрузился шумодав
+cannot open the microphone = не открывается микрофон
+the sound is busy, try again = звук занят, попробуй ещё раз
+bad device id: {} = неверный идентификатор устройства: {}
+device not found = устройство не найдено
+the output does not respond = выход не отвечает
+The window did not open: {} = Окно не открылось: {}
+mistake in {} = ошибка в {}
+cannot read {} = не читается {}
+cannot write {} = не записывается {}

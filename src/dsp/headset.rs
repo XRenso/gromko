@@ -2,23 +2,23 @@ use super::{DspParams, Frame, Processor, SAMPLE_RATE, biquad::Biquad};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 
-/// Параметры при `badness` = 1. Меньшие значения плавно ведут к чистому звуку.
+/// Parameters at `badness` = 1. Smaller values lead smoothly to clean sound.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HeadsetParams {
     pub enabled: bool,
-    /// Общий ползунок «насколько всё плохо», 0..1.
+    /// The main "how bad is it" slider, 0..1.
     pub badness: f32,
-    /// Усиление перед срезом пиков, то есть перегруз.
+    /// Gain before the peaks are cut, that is, overload.
     pub drive_db: f32,
     pub low_cut_hz: f32,
     pub high_cut_hz: f32,
-    /// Подъём середины: «звук из коробки».
+    /// Middle boost: the "sound from a box".
     pub nasal_db: f32,
-    /// Частота дискретизации «старого скайпа».
+    /// Sample rate of the "old Skype".
     pub lofi_rate_hz: f32,
     pub bits: f32,
-    /// Громкость шипения и гула, 0..1.
+    /// Loudness of hiss and hum, 0..1.
     pub hiss: f32,
     pub hum: f32,
     pub level_db: f32,
@@ -68,7 +68,7 @@ impl HeadsetParams {
     fn effective(&self) -> Self {
         let k = self.badness.clamp(0.0, 1.0);
         let lerp = |clean: f32, bad: f32| clean + (bad - clean) * k;
-        // Частоты слышим логарифмически, поэтому и двигаем их так же.
+        // We hear frequencies on a log scale, so we move them the same way.
         let glide = |clean: f32, bad: f32| clean * (bad / clean).powf(k);
         Self {
             drive_db: lerp(0.0, self.drive_db),
@@ -95,7 +95,7 @@ fn db(v: f32) -> f32 {
     10f32.powf(v / 20.0)
 }
 
-/// Имитация дешёвой гарнитуры.
+/// Imitates a cheap headset.
 pub struct Headset {
     p: HeadsetParams,
     drive: f32,
@@ -104,7 +104,7 @@ pub struct Headset {
     high_pass: [Biquad; 2],
     low_pass: [Biquad; 2],
     nasal: Biquad,
-    /// Удержание отсчёта для пониженной частоты.
+    /// Holds a sample for the lower sample rate.
     hold_phase: f32,
     held: f32,
     hum_phase: f32,
@@ -140,24 +140,24 @@ impl Headset {
     fn sample(&mut self, x: f32) -> f32 {
         let x = if x.is_finite() { x } else { 0.0 };
 
-        // 1. Перегруз до фильтров: бас и «п-п-п» в микрофон ломают весь звук, как в жизни.
-        //    Плюс и минус срезаются по-разному, отсюда характерный хрип.
+        // 1. Overload before the filters: bass and "p" pops break the whole sound, as in real life.
+        //    Plus and minus are cut differently, this gives the typical rasp.
         let x = (x * self.drive).clamp(-0.8, 1.0);
 
-        // 2. Дешёвый динамик и провод.
+        // 2. A cheap speaker and wire.
         self.hum_phase = (self.hum_phase + 50.0 / SAMPLE_RATE as f32).fract();
         let t = self.hum_phase * TAU;
-        // Основной тон 50 Гц срезал бы фильтр, слышны именно гармоники.
+        // The filter would cut the 50 Hz tone itself, what we hear is its harmonics.
         let hum = ((t * 7.0).sin() + 0.6 * (t * 9.0).sin() + 0.4 * (t * 13.0).sin()) * 0.03;
         let mut x = x + hum * self.p.hum + self.white() * 0.05 * self.p.hiss;
 
-        // 3. Узкая полоса и «коробка».
+        // 3. A narrow band and the "box".
         for f in self.high_pass.iter_mut().chain(&mut self.low_pass) {
             x = f.process(x);
         }
         x = self.nasal.process(x);
 
-        // 4. Песок: низкая частота дискретизации и мало бит.
+        // 4. Grit: a low sample rate and few bits.
         self.hold_phase += self.p.lofi_rate_hz / SAMPLE_RATE as f32;
         if self.hold_phase >= 1.0 {
             self.hold_phase = self.hold_phase.fract();
@@ -256,12 +256,12 @@ mod tests {
     #[test]
     fn presets_have_similar_loudness() {
         for (name, preset) in [
-            ("скайп", HeadsetParams::SKYPE_2011),
+            ("skype", HeadsetParams::SKYPE_2011),
             ("cs", HeadsetParams::CS_16),
-            ("рация", HeadsetParams::RADIO),
+            ("radio", HeadsetParams::RADIO),
         ] {
             let level = 20.0 * rms(&run(&only_headset(preset), sine(700.0, 0.2, 100))).log10();
-            assert!((-20.0..-3.0).contains(&level), "{name}: {level:.1} дБ");
+            assert!((-20.0..-3.0).contains(&level), "{name}: {level:.1} dB");
         }
     }
 }

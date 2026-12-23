@@ -1,5 +1,6 @@
-//! Настройки лежат рядом с программой в `gromko.toml`.
+//! The settings are in `gromko.toml` next to the program.
 
+use crate::lang::{Lang, tr};
 use crate::{
     dsp::DspParams,
     profiles::{self, Profile},
@@ -11,15 +12,17 @@ use std::{fs, io::ErrorKind, path::PathBuf};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Идентификаторы устройств. `None`: выбрать автоматически.
+    /// `None`: the language of Windows.
+    pub language: Option<Lang>,
+    /// Device ids. `None`: choose automatically.
     pub input: Option<String>,
     pub output: Option<String>,
-    /// Наушники для «Слышать себя».
+    /// Headphones for "Hear myself".
     pub monitor: Option<String>,
-    /// Запас звука на случай задержек системы.
+    /// Sound reserve in case the system is late.
     pub buffer_ms: f32,
     pub dsp: DspParams,
-    /// Имя выбранного профиля. Пусто: обычный голос.
+    /// Name of the selected profile. Empty: plain voice.
     pub profile: String,
     pub profiles: Vec<Profile>,
 }
@@ -27,6 +30,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: None,
             input: None,
             output: None,
             monitor: None,
@@ -52,19 +56,19 @@ impl Settings {
 
     pub fn load() -> Result<Self> {
         let mut path = Self::path();
-        // Настройки, оставшиеся от старого имени программы.
+        // Settings left from the old name of the program.
         let old = path.with_file_name("mic-fx.toml");
         if !path.exists() && old.exists() {
             path = old;
         }
         match fs::read_to_string(&path) {
-            Ok(text) => Self::parse(&text).with_context(|| format!("ошибка в {}", path.display())),
+            Ok(text) => Self::parse(&text).with_context(|| tr!("mistake in {}", path.display())),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(e).with_context(|| format!("не читается {}", path.display())),
+            Err(e) => Err(e).with_context(|| tr!("cannot read {}", path.display())),
         }
     }
 
-    /// Копия рядом, `gromko-backup.toml`.
+    /// A copy nearby, `gromko-backup.toml`.
     pub fn backup() {
         let path = Self::path();
         let _ = fs::copy(&path, path.with_file_name("gromko-backup.toml"));
@@ -72,7 +76,8 @@ impl Settings {
 
     fn parse(text: &str) -> Result<Self, toml::de::Error> {
         let mut settings: Self = toml::from_str(text)?;
-        // Файл от прошлой версии или правленный руками: выбор, профиль и ручки должны сойтись.
+        settings.use_standard_names();
+        // The file may be from an older version or edited by hand: make the choice, profile and knobs agree.
         let chosen = settings
             .profiles
             .iter()
@@ -84,7 +89,7 @@ impl Settings {
     pub fn save(&self) -> Result<()> {
         let path = Self::path();
         fs::write(&path, toml::to_string_pretty(self)?)
-            .with_context(|| format!("не записывается {}", path.display()))
+            .with_context(|| tr!("cannot write {}", path.display()))
     }
 }
 
@@ -111,7 +116,7 @@ mod tests {
         assert_eq!(old.profiles, profiles::standard());
         assert!(old.profile().is_none() && !old.dsp.effects_on);
 
-        let lost = Settings::parse("profile = \"нет такого\"\n[dsp]\neffects_on = true").unwrap();
+        let lost = Settings::parse("profile = \"no such\"\n[dsp]\neffects_on = true").unwrap();
         assert!(!lost.dsp.effects_on && lost.profile.is_empty());
     }
 }

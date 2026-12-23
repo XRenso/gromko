@@ -1,11 +1,13 @@
-//! Основной процесс: иконка в трее, звук и запуск окна по просьбе.
+//! Main process: tray icon, sound, and opening the window on request.
 //!
-//! Окно живёт отдельным процессом. Драйвер видеокарты не отдаёт память после закрытия окна,
-//! и только с завершением процесса она освобождается целиком.
+//! The window is a separate process. The graphics driver does not return memory after a window
+//! closes. Only when the process ends is all of it released.
 
 use crate::{
     app::App,
     autostart, icon,
+    lang::{self, Lang, tr},
+    profiles,
     protocol::{self, Request, Snapshot},
 };
 use anyhow::{Context, Result};
@@ -30,10 +32,10 @@ use windows_sys::Win32::{
     },
 };
 
-/// С этим ключом программа запускает саму себя как окно.
+/// With this flag the program starts itself as the window.
 pub const WINDOW_FLAG: &str = "--window";
 
-/// Запускает программу. `hidden`: сразу в трей, без окна.
+/// Runs the program. `hidden`: straight to the tray, without a window.
 pub fn run(start: bool, hidden: bool) -> Result<()> {
     let (events, inbox) = Events::new();
     if !claim_single_instance(events.clone())? {
@@ -58,12 +60,12 @@ pub fn run(start: bool, hidden: bool) -> Result<()> {
             match event {
                 Event::Menu(Item::Quit) => {
                     app.save();
-                    return Ok(()); // окно закроется само: его stdin оборвётся
+                    return Ok(()); // the window closes itself when its stdin ends
                 }
                 Event::Menu(Item::Open) => {
                     app.window_opened();
                     if let Err(e) = window.open(&app) {
-                        app.report(format!("окно не открылось: {e:#}"));
+                        app.report(tr!("The window did not open: {}", format!("{e:#}")));
                     }
                 }
                 Event::Menu(item) => item.apply(&mut app),
@@ -85,6 +87,9 @@ pub fn run(start: bool, hidden: bool) -> Result<()> {
         if app.update_news() {
             window.update(&app);
         }
+        if tray.language != lang::current() {
+            tray = Tray::new(events.clone())?;
+        }
         tray.sync(&app);
         wait_for_messages();
     }
@@ -96,7 +101,7 @@ enum Event {
     WindowClosed(u32),
 }
 
-/// Очередь событий, которая заодно будит основной поток.
+/// An event queue that also wakes the main thread.
 #[derive(Clone)]
 struct Events {
     queue: Sender<Event>,
@@ -115,7 +120,7 @@ impl Events {
         )
     }
 
-    /// `false`, если программа уже завершается.
+    /// `false` if the program is already exiting.
     fn send(&self, event: Event) -> bool {
         let sent = self.queue.send(event).is_ok();
         unsafe { PostThreadMessageW(self.thread, WM_NULL, 0, 0) };
@@ -123,7 +128,7 @@ impl Events {
     }
 }
 
-/// Спит до события, но не дольше секунды: надо замечать, что микрофон отвалился.
+/// Sleeps until an event, but not longer than a second: we must notice a lost microphone.
 fn wait_for_messages() {
     unsafe {
         MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 1000, QS_ALLINPUT);
@@ -141,7 +146,7 @@ struct Window {
 }
 
 impl Window {
-    /// Открывает окно или поднимает уже открытое.
+    /// Opens the window or brings the open one to the front.
     fn open(&mut self, app: &App) -> Result<()> {
         unsafe { AllowSetForegroundWindow(ASFW_ANY) };
         let hello = Snapshot {
@@ -156,8 +161,8 @@ impl Window {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
-        let stdin = child.stdin.take().context("нет stdin")?;
-        let stdout = child.stdout.take().context("нет stdout")?;
+        let stdin = child.stdin.take().context("no stdin")?;
+        let stdout = child.stdout.take().context("no stdout")?;
         let (pid, events) = (child.id(), self.events.clone());
         std::thread::spawn(move || {
             protocol::receive(BufReader::new(stdout), |r| events.send(Event::Window(r)));
@@ -174,7 +179,7 @@ impl Window {
         }
     }
 
-    /// `false`, если окна нет.
+    /// `false` if there is no window.
     fn send(&mut self, snapshot: &Snapshot) -> bool {
         let Some((_, stdin)) = &mut self.process else {
             return false;
@@ -187,7 +192,7 @@ impl Window {
     }
 
     fn closed(&mut self, pid: u32) -> bool {
-        // Пока приходило сообщение, могло открыться уже новое окно.
+        // While this message was on its way, a new window may have opened.
         let old = self.process.take_if(|(child, _)| child.id() == pid);
         old.is_some() || self.process.is_none()
     }
@@ -199,14 +204,14 @@ enum Item {
     Quit,
     Sound,
     Denoise,
-    /// Обычный голос, без профиля.
+    /// Plain voice, no profile.
     Plain,
     Profile(usize),
 }
 
 impl Item {
     const CHECKS: [(Self, &'static str); 2] =
-        [(Self::Sound, "Микрофон"), (Self::Denoise, "Убирать шум")];
+        [(Self::Sound, "Microphone"), (Self::Denoise, "Remove noise")];
 
     fn id(self) -> String {
         format!("{self:?}")
@@ -227,7 +232,7 @@ impl Item {
 
     fn apply(self, app: &mut App) {
         match self {
-            Self::Open | Self::Quit => {} // это дело основного цикла
+            Self::Open | Self::Quit => {} // the main loop does these
             Self::Sound => app.toggle_sound(),
             Self::Denoise => app.edit(|s| s.dsp.denoise.enabled ^= true),
             Self::Plain => app.edit(|s| s.select_profile(None)),
@@ -252,10 +257,11 @@ impl Item {
 }
 
 struct Tray {
+    language: Lang,
     icon: TrayIcon,
     active: bool,
     checks: Vec<(Item, CheckMenuItem)>,
-    /// Список профилей меняется на ходу, поэтому живёт отдельно.
+    /// The profile list changes at run time, so it lives separately.
     menu: Submenu,
     profiles: Vec<(String, CheckMenuItem)>,
 }
@@ -266,18 +272,18 @@ impl Tray {
 
         let menu = Menu::new();
         let mut checks = vec![];
-        menu.append(&button(Item::Open, "Открыть"))?;
+        menu.append(&button(Item::Open, tr!("Open")))?;
         menu.append(&PredefinedMenuItem::separator())?;
         for (item, text) in Item::CHECKS {
-            checks.push((item, check_item(item, text)));
+            checks.push((item, check_item(item, lang::translate(text))));
             menu.append(&checks[checks.len() - 1].1)?;
         }
-        let profiles = Submenu::new("Голос", true);
-        checks.push((Item::Plain, check_item(Item::Plain, "Обычный")));
+        let profiles = Submenu::new(tr!("Voice"), true);
+        checks.push((Item::Plain, check_item(Item::Plain, tr!("Normal"))));
         profiles.append(&checks[checks.len() - 1].1)?;
         menu.append(&profiles)?;
         menu.append(&PredefinedMenuItem::separator())?;
-        menu.append(&button(Item::Quit, "Выход"))?;
+        menu.append(&button(Item::Quit, tr!("Quit")))?;
 
         let menu_events = events.clone();
         MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
@@ -303,6 +309,7 @@ impl Tray {
             .with_icon(tray_image(false)?)
             .build()?;
         Ok(Self {
+            language: lang::current(),
             icon,
             active: false,
             checks,
@@ -311,7 +318,7 @@ impl Tray {
         })
     }
 
-    /// Пересобирает подменю, если профили добавили, удалили или переименовали.
+    /// Rebuilds the submenu if profiles were added, removed or renamed.
     fn sync_profiles(&mut self, app: &App) {
         let profiles = &app.settings().profiles;
         if self
@@ -326,14 +333,17 @@ impl Tray {
             let _ = self.menu.remove(&item);
         }
         for (i, p) in profiles.iter().enumerate() {
-            // Одиночный & в меню Windows подчёркивает букву.
-            let item = check_item(Item::Profile(i), &p.name.replace('&', "&&"));
+            // A single & underlines a letter in a Windows menu.
+            let item = check_item(
+                Item::Profile(i),
+                &profiles::shown(&p.name).replace('&', "&&"),
+            );
             let _ = self.menu.append(&item);
             self.profiles.push((p.name.clone(), item));
         }
     }
 
-    /// Галочки и цвет иконки под текущее состояние.
+    /// Check marks and icon colour for the current state.
     fn sync(&mut self, app: &App) {
         self.sync_profiles(app);
         for (i, (_, check)) in self.profiles.iter().enumerate() {
@@ -358,8 +368,8 @@ fn check_item(item: Item, text: &str) -> CheckMenuItem {
     CheckMenuItem::with_id(item.id(), text, true, false, None)
 }
 
-/// Вторая копия дралась бы с первой за микрофон, поэтому она лишь просит первую показать окно.
-/// `false`: мы вторая копия, пора выходить.
+/// A second copy would fight the first one for the microphone, so it only asks the first one to
+/// show its window. `false`: we are the second copy and must exit.
 fn claim_single_instance(events: Events) -> Result<bool> {
     let name: Vec<u16> = "Local\\gromko-open\0".encode_utf16().collect();
     let (signal, exists) = unsafe {
@@ -376,7 +386,7 @@ fn claim_single_instance(events: Events) -> Result<bool> {
         }
         return Ok(false);
     }
-    let signal = signal as usize; // указатель нельзя передать в поток, число можно
+    let signal = signal as usize; // a pointer cannot move into a thread, a number can
     std::thread::spawn(move || {
         while unsafe { WaitForSingleObject(signal as _, INFINITE) } == WAIT_OBJECT_0
             && events.send(Event::Menu(Item::Open))
@@ -415,7 +425,7 @@ mod tests {
         assert!(Item::Profile(2).checked(&app));
         assert!(!Item::Profile(0).checked(&app) && !Item::Plain.checked(&app));
         Item::Profile(999).apply(&mut app);
-        assert!(Item::Plain.checked(&app), "устаревший пункт меню");
+        assert!(Item::Plain.checked(&app), "stale menu item");
         assert!(!Item::Sound.checked(&app));
     }
 }

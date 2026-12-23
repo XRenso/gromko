@@ -1,136 +1,159 @@
-# Решения
+# Decisions
 
-Замеры сделаны 2026-12-23 на ноутбуке (Ryzen 7 7735HS, RTX 4060 Laptop, 16 ГБ).
-Речь в замерах качества синтезированная, стук клавиш тоже.
+Measured on 2026-12-23 on a laptop (Ryzen 7 7735HS, RTX 4060 Laptop, 16 GB).
+The speech in quality measurements is synthetic, and so are the key clicks.
 
-## D-01. Rust, обработка на процессоре
-Go не подошёл: сборщик мусора в реальном времени и лишняя возня с библиотеками на C.
-Broadcast занимал ~670 МБ (выделено ~1,6 ГБ), видеокарту почти не грузил. Выигрыш в памяти,
-прироста среднего FPS не обещаем.
+## D-01. Rust, processing on the CPU
+Go did not fit: a garbage collector in real time and extra work with C libraries.
+NVIDIA Broadcast took ~670 MB (~1.6 GB committed) and hardly loaded the graphics card. We win memory and do
+not promise a higher average FPS.
 
-## D-02. VB-CABLE вместо своего драйвера
-Свой виртуальный микрофон требует драйвера с подписью Microsoft.
-- Нужны оба конца кабеля. Автор однажды выключил CABLE Input, и Discord слышал тишину.
-- Имя зависит от языка Windows: «CABLE Input» или «Динамики (VB-Audio Virtual Cable)».
-  Ищем по «VB-Audio Virtual Cable», вариант «16 Ch» пропускаем.
-- Установщик делает кабель выходом по умолчанию, это надо возвращать руками.
-- В колонки и наушники автоматически не выводим: микрофон засвистит.
+## D-02. VB-CABLE instead of our own driver
+Our own virtual microphone needs a driver signed by Microsoft (see D-18).
+- Both ends of the cable are needed. The author once turned CABLE Input off, and Discord heard silence.
+- The name depends on the Windows language: "CABLE Input" or "Speakers (VB-Audio Virtual Cable)".
+  We look for "VB-Audio Virtual Cable" and skip the "16 Ch" variant.
+- The installer makes the cable the default output, a person has to switch it back.
+- We never play to speakers or headphones automatically: the microphone would howl.
 
-## D-03. egui, окно отдельным процессом
-Проверено, что Spotifast использует ту же egui (~68 МБ), а Discord Phoenix GPUI (~220 МБ).
-Стандартные элементы Windows легче, но их муторно дорабатывать.
-Закрытие окна внутри одного процесса оставляло 70-80 МБ и подтекало с каждым открытием.
-С отдельным процессом в трее стабильно 16 МБ с RNNoise и ~45 МБ с DeepFilterNet.
-Процессы говорят строками JSON через stdin и stdout окна.
+## D-03. egui, the window is a separate process
+We checked that Spotifast uses the same egui (~68 MB) and Discord Phoenix uses GPUI (~220 MB).
+Standard Windows controls are lighter but hard to customize.
+Closing a window inside one process left 70-80 MB behind and leaked with every opening.
+With a separate process the tray holds a steady 16 MB with RNNoise and ~45 MB with DeepFilterNet.
+The processes talk in JSON lines through stdin and stdout of the window.
 
-Окно: «компактная панель», автор выбрал из трёх вариантов (ещё были карточки и боковое меню).
-Высота подстраивается под содержимое, шрифт Segoe UI из Windows: в стандартном нет стрелок.
+The window is a "compact panel", which the author chose from three variants (the others were cards and a side
+menu). The font is Segoe UI from Windows: the standard one has no arrows.
 
-## D-04. Очередь подстраивает скорость
-Часы микрофона и выхода расходятся, без подстройки очередь за час опустеет или разрастётся.
-Запас 8 мс. После каждого сбоя он сам растёт на 2 мс (до 25) до перезапуска звука: лучше один
-щелчок, чем постоянная задержка у всех. На 8 и 3 мс виртуальный выход Steam когда-то сбоил.
-У обычных выходов с порциями по 10 мс к запасу всегда добавляется 7 мс: без них тест с разным
-ходом часов ловит сбой раз в несколько секунд.
-Замер на кабеле во время сборки: на 3 мс один сбой за 15 с, на 6 и 10 мс ни одного.
+## D-04. The queue adjusts its speed
+The clocks of the microphone and the output differ. Without correction the queue runs dry or grows in an hour.
+The reserve is 8 ms. After every glitch it grows by 2 ms (up to 25) until the sound restarts: one click is
+better than a permanent delay for everybody. The virtual output of Steam once glitched at 8 and 3 ms.
+Normal outputs with 10 ms portions always get 7 ms more: without them the test with different clocks catches a
+glitch every few seconds.
+Measured on the cable during a build: one glitch in 15 s at 3 ms, none at 6 and 10 ms.
 
-## D-05. DeepFilterNet3 по умолчанию, RNNoise как «Лёгкий»
-Крейт `deep-filter-rt`: чистый Rust, модель внутри, код просмотрен, сети в нём нет.
+## D-05. DeepFilterNet3 by default, RNNoise as "Light"
+The `deep-filter-rt` crate is pure Rust with the model inside. We read its code: it does not use the network.
 
 | | RNNoise | DeepFilterNet3 |
 |---|---|---|
-| Щелчки в паузах | -4 дБ | -24 дБ |
-| Чистота речи со щелчками (было 7,3 дБ) | 9,1 дБ | 14,1 дБ |
-| Задержка | 10 мс | 30 мс |
+| Clicks in pauses | -4 dB | -24 dB |
+| Clarity of speech with clicks (was 7.3 dB) | 9.1 dB | 14.1 dB |
+| Latency | 10 ms | 30 ms |
 
-Постфильтр (beta 0,01-0,05) не помог: щелчки те же, речь чуть хуже.
+The post filter (beta 0.01-0.05) did not help: the same clicks, slightly worse speech.
 
-## D-06. Пороги DeepFilterNet (-15, 35, 35)
-По умолчанию (-10, 30, 20) на чистой речи сеть пропускает этап deep filtering и портит голос.
-С этапом, включённым всегда, чистота речи без щелчков выросла с 10,8 до 24 дБ, щелчки те же.
+## D-06. DeepFilterNet thresholds (-15, 35, 35)
+By default (-10, 30, 20) the network skips the deep filtering stage on clean speech and damages the voice.
+With the stage always on, the clarity of speech without clicks rose from 10.8 to 24 dB, with the same clicks.
 
-## D-07. Автогромкость до шумодава
-Речь с пиком 0,02 и ниже DeepFilterNet принимал за шум и глушил на 30-79 дБ.
-Громкость меряем только по кадрам, где RNNoise слышит речь (на щелчках 0% ложных) и которые
-на 10 дБ громче фона: ровное шипение RNNoise иногда принимает за речь.
-Цель -23 дБ, подстройка за первые слова, память около двух секунд.
+## D-07. Auto volume before the denoiser
+DeepFilterNet took speech with a peak of 0.02 and lower for noise and suppressed it by 30-79 dB.
+We measure loudness only in frames where RNNoise hears speech (0% false on clicks) and which are 10 dB louder
+than the background: RNNoise sometimes takes steady hiss for speech.
+The target is -23 dB, it adapts within the first words and remembers about two seconds.
 
-## D-08. Эффект гарнитуры
-Порядок: перегруз → шум и гул → узкая полоса → «песок». Перегруз до фильтров нарочно, чтобы
-бас ломал весь звук, как в жизни. `badness` плавно ведёт от чистого звука к пресету.
+## D-08. The headset effect
+The order: overload → hiss and hum → narrow band → grit. Overload stands before the filters on purpose, so that
+bass breaks the whole sound, as in real life. `badness` leads smoothly from clean sound to the preset.
 
-## D-09. Короткий выход для VB-CABLE
-cpal просит у Windows обычный период 10 мс и держит буфер полным. VB-CABLE умеет период 2,7 мс
-через `IAudioClient3`, поэтому для него свой выход (`src/fast_output.rs`). Если устройство так не
-умеет (Realtek, Steam, Bluetooth, многие USB-микрофоны), работает прежний путь через cpal.
+## D-09. A short output for VB-CABLE
+cpal asks Windows for the normal 10 ms period and keeps the buffer full. VB-CABLE can do 2.7 ms through
+`IAudioClient3`, so it has its own output (`src/fast_output.rs`). If a device cannot do this (Realtek, Steam,
+Bluetooth, many USB microphones), the usual way through cpal works.
 
-| Оценка, мс | Микрофон | Шумодав | Очередь | Выход | Всего |
+| Estimate, ms | Microphone | Denoiser | Queue | Output | Total |
 |---|---|---|---|---|---|
-| Было, запас 15 | 13 | 30 | 25 | 41 | 110 |
-| Стало, запас 6 | 13 | 30 | 12 | 12 | 68 |
-| Стало, запас 10 | 13 | 30 | 16 | 12 | 72 |
+| Before, reserve 15 | 13 | 30 | 25 | 41 | 110 |
+| After, reserve 6 | 13 | 30 | 12 | 12 | 68 |
+| After, reserve 10 | 13 | 30 | 16 | 12 | 72 |
 
-Дальше сокращать почти нечего: 30 мс нужны самой DeepFilterNet3, 10 мс период микрофона.
-Задержка внутри кабеля и Discord сюда не входит.
+There is almost nothing left to cut: DeepFilterNet3 itself needs 30 ms, the microphone period is 10 ms.
+Latency inside the cable and Discord is not included.
 
-## D-10. Автозапуск через реестр
-Строка в `HKCU\...\Run` с `--start --tray`: без прав администратора, видно в Диспетчере задач.
-При входе в Windows USB-микрофон может появиться не сразу. Кабель вместо микрофона не берём никогда
-(звук замкнулся бы сам на себя), а первые 90 секунд проверяем, не появился ли микрофон получше.
+## D-10. Autostart through the registry
+A line in `HKCU\...\Run` with `--start --tray`: no administrator rights, visible in Task Manager.
+After login a USB microphone may appear late. We never take the cable instead of a microphone (the sound would
+loop into itself), and for the first 90 seconds we check if a better microphone has appeared.
 
-## D-11. Профили голоса
-Профиль хранит только характер голоса (`Effects`). Шумодав, автогромкость и устройства общие: они
-зависят от комнаты и микрофона, а переключение профиля не перезапускает звук.
-- Стандартные профили обычные: их можно менять и удалять, «Вернуть стандартные» добавляет удалённые.
-- Правки сразу попадают в профиль (было «Сохранить», отменено в D-12).
-- Высота голоса меняется прыжками на период голоса (`src/dsp/pitch.rs`), это ~12 мс задержки
-  и только когда ручка не в нуле. Через спектр вышло бы чище, но с задержкой 40 мс и больше.
-- Громкость профилей сверять `examples/profiles.rs` на записи автора.
+## D-11. Voice profiles
+A profile holds only the character of the voice (`Effects`). The denoiser, auto volume and devices are shared:
+they depend on the room and the microphone, and switching a profile does not restart the sound.
+- Standard profiles are ordinary: people can change and delete them, and bring deleted ones back.
+- Edits go into the profile at once (there was a "Save" button, removed in D-12).
+- Pitch changes by jumps of a voice period (`src/dsp/pitch.rs`): ~12 ms of latency, and only when the knob is
+  not at zero. A spectral method would be cleaner, but with 40 ms of latency or more.
+- Check the loudness of profiles with `examples/profiles.rs` on a real recording.
 
-## D-12. Окно без прокрутки, автонастройка, «Слышать себя»
-Автору мешали длинное окно, обрезанные подсказки и обилие профилей. Программу он раздаст друзьям.
-- Размер окна постоянный. На главной только ежедневное, остальное на страницах «Голос» и «Настройки».
-  Новую настройку класть туда, а не на главную.
-- Пояснения в строке внизу страницы: всплывающие обрезались краем окна.
-- Стандартных профилей три. «Обычный» значит без эффектов. Правки сохраняются сами, «Сбросить» откатывает.
-- Никаких имён чужого железа: кабель и виртуальные устройства узнаём по производителю, остальное как есть.
-- Записи на диск больше нет. Вместо неё «Слышать себя»: второй выход, своя очередь и свои счётчики.
-  В тот же выход, что слышат собеседники, не включается. Гаснет вместе с окном.
-- Автонастройка (`src/calibrate.rs`): Полосы речи после шумодава сравниваются
-  со средним спектром речи, исправляется 70% разницы. Итог в профиле «Мой голос», громкость около -20 дБ.
-  Шумодав не трогает. Длительность: D-14. Проверена на синтетике и на одной старой записи, на слух нет.
+## D-12. A window without scrolling, calibration, "Hear myself"
+The author disliked the long window, cut tooltips and too many profiles. Friends will use the program too.
+- The window size is fixed. The main page has only everyday things, the rest is on the "Voice" and "Settings"
+  pages. Put a new setting there, not on the main page.
+- Hints are in a line at the bottom: tooltips were cut by the window edge.
+- There are three standard profiles. "Normal" means no effects. Edits save themselves, "Reset" undoes them.
+- No names of other people's hardware: we know the cable and virtual devices by their maker.
+- Nothing is recorded to disk any more. Instead there is "Hear myself": a second output with its own queue and
+  counters. It does not turn on for the output that other people hear. It stops when the window closes.
+- Calibration (`src/calibrate.rs`) compares the bands of the denoised speech with the average speech spectrum
+  and corrects 70% of the difference. The result goes to the "My voice" profile, at about -20 dB.
+  It does not touch the denoiser. Length: D-14. Tested on synthetic speech and one old recording, not by ear.
 
-## D-13. Ворота после шумодава
-Автор услышал в паузах щелчки пальцами, ноутбук, клавиши и дыхание. Сеть не менялась: она всегда
-оставляла в паузах от -50 до -60 дБ, местами до -36. «Слышать себя» просто дало это услышать.
-Теперь между фразами полная тишина (`src/dsp/gate.rs`). RNNoise слушает звук до шумодава (это на
-30 мс раньше выхода, поэтому задержка не выросла) и после него. Нагрузка около 10% ядра.
-- Открываться только при согласии обоих нельзя: у «шесть», «хорошо», «спасибо» пропадало до 80 мс
-  первой согласной. Поэтому громкий остаток с хотя бы слабым признаком речи тоже открывает.
-- Замер `examples/gate.rs`: щелчки пальцами до -59 → тишина, дыхание до -62 → -80 и тише, самая неудобная
-  клавиша -32 → -41 дБ, срезано 40 мс из 7,8 с слов (голос Windows, 22 слова).
-- Шум поверх речи ворота не убирают, это по-прежнему работа сети.
-- Проверять на глухом фоне: на ровном белом шуме RNNoise сам ошибается.
+## D-13. A gate after the denoiser
+In pauses the author heard finger snaps, the laptop, keys and breath. The network had not changed: it always
+left -50 to -60 dB in pauses, in places up to -36. "Hear myself" just made it audible.
+Now there is full silence between phrases (`src/dsp/gate.rs`). RNNoise listens to the sound before the denoiser
+(30 ms earlier than the output, so latency did not grow) and after it. The load is about 10% of a core.
+- Opening only when both agree does not work: some Russian words lost up to 80 ms of their first consonant.
+  So a loud rest with at least a weak sign of speech also opens the gate.
+- Measured with `examples/gate.rs`: finger snaps up to -59 → silence, breath up to -62 → -80 and lower, the
+  worst key -32 → -41 dB, 40 ms cut out of 7.8 s of words (a Windows voice, 22 words).
+- The gate does not remove noise during speech, that is still the work of the network.
+- Test on dull background noise: RNNoise itself makes mistakes on flat white noise.
 
-## D-14. Автонастройка по одной фразе
-2 с тишины и 12 с чтения автор назвал колхозом. Теперь одна фраза, готово через 2,5 с речи (предел 10 с).
-На кусках по 2,5 с ручки отличаются от полной записи в основном до 1,5 дБ, на 1,5 с уже до 3 дБ.
-Фон меряется в паузах той же записи, отдельная тишина не нужна.
+## D-14. Calibration from one phrase
+2 s of silence and 12 s of reading felt clumsy. Now it is one phrase, ready after 2.5 s of speech (10 s limit).
+On 2.5 s pieces the knobs differ from the full recording mostly by up to 1.5 dB, on 1.5 s pieces by up to 3 dB.
+Background noise is measured in the pauses of the same recording, no separate silence is needed.
 
-## D-15. Имя Gromko и слизень
-Название и рисунок выбрал автор: кубический слизень, не копия майнкрафтовского.
-Рисунок задан фигурами в `src/icon.rs`. Из него же `build.rs` делает значок файла, отдельной картинки нет.
-При первом запуске программа читает старые настройки `mic-fx.toml` (сохраняет уже в `gromko.toml`) и
-переносит автозапуск. Папку проекта не переименовали, чтобы не сломать пути в реестре и заметках.
+## D-15. The name Gromko and the slime
+The author chose the name ("loudly" in Russian) and the picture: a cube slime, not a copy of the Minecraft one.
+Shapes in `src/icon.rs` define the picture, and `build.rs` makes the file icon from them.
+`docs/images/logo.svg` repeats the same shapes for the README.
+On the first start the program reads the old `mic-fx.toml` settings (and saves to `gromko.toml`) and moves
+autostart.
 
-## D-16. Слизень вместо кнопки микрофона
-Большой зелёный круг автору показался слишком ярким, нужен минимализм без лишних деталей.
-Слизень и есть кнопка: рот открывается от голоса, без звука он спит, при проблеме краснеет.
-Цветной в окне только он и полоска автонастройки. Выбранное и включённое светлое, остальное серое.
+## D-16. A slime instead of a microphone button
+A big green circle felt too bright, the author wants minimalism without extra details.
+The slime is the button: its mouth opens with the voice, it sleeps without sound, it turns red on a problem.
+Only the slime and the progress bars have colour. Selected and switched on is light, the rest is grey.
 
-## D-17. Обновление через релизы GitHub
-Окно показывает «Обновить», а в настройках есть список версий для отката. Проверка идёт при открытии окна,
-не чаще раза в час. Файл скачивает сеть Windows: она сама берёт системный прокси, новых библиотек не нужно.
-Размер и SHA-256 сверяются с ответом GitHub. Это ловит повреждение, но не взлом учётной записи GitHub.
-Прежняя версия остаётся рядом как `gromko-old.exe`, настройки копируются в `gromko-backup.toml`.
-Библиотека Visual C++ встроена (`.cargo/config.toml`): без неё программа не запустилась бы на чистой Windows.
+## D-17. Updates through GitHub releases
+The window shows "Update", and the settings have a version list for going back. The program checks when the
+window opens, at most once an hour. Windows networking downloads the file: it takes the system proxy by itself
+and needs no new libraries.
+The size and SHA-256 are compared with the GitHub answer. This catches damage, not a stolen GitHub account.
+The previous version stays nearby as `gromko-old.exe`, the settings are copied to `gromko-backup.toml`.
+The Visual C++ runtime is linked in (`.cargo/config.toml`): without it the program would not start on a clean
+Windows.
+
+## D-18. A button that installs VB-CABLE
+On Windows every virtual microphone is a driver. NVIDIA Broadcast installs its own too. What we looked at:
+- **Our own driver:** Microsoft requires an EV certificate and a hardware developer account for a company.
+- **The open Virtual Audio Driver (MIT):** in December 2026 a beta with open signature issues.
+- **An audio processing object inside the real microphone, like Equalizer APO:** no extra device, but it can
+  come off after Windows updates, and programs that read the raw microphone bypass it.
+
+So the button downloads VB-CABLE from its author's site and opens the author's installer. We do not hide the
+installer and do not ship the file: VB-CABLE is donationware, and its terms want people to see that.
+The SHA-256 is fixed in the code. If the file on the site changes, the program offers to open the site.
+On Linux a program can create a microphone through PipeWire without a driver. A Linux version is possible later.
+A Mac version is not planned.
+
+## D-19. English code, two languages in the window
+English is the main language, so that anybody can work on the code. The window follows the language of Windows,
+and the settings have a button to switch. English text lives in the code inside `tr!`, Russian in `lang/ru.txt`:
+a developer without Russian just writes English, and nothing breaks.
+Standard profiles are stored under English names and shown in the current language. Russian names from older
+settings are recognized.

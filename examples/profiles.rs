@@ -1,5 +1,5 @@
-//! Прогоняет запись голоса через все стандартные профили и кладёт результаты рядом:
-//! `cargo run --release --example profiles -- before.wav папка`
+//! Runs a voice recording through all standard profiles and saves the results:
+//! `cargo run --release --example profiles -- before.wav folder`
 use gromko::{
     dsp::{Chain, DspParams, FRAME, Frame},
     profiles::standard,
@@ -9,13 +9,13 @@ use std::{path::Path, time::Instant};
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [input, dir] = &args[..] else {
-        anyhow::bail!("нужны запись 48 кГц и папка");
+        anyhow::bail!("give a 48 kHz recording and a folder");
     };
     let mut wav = hound::WavReader::open(input)?;
     let spec = wav.spec();
     anyhow::ensure!(
         spec.sample_rate == 48_000 && spec.channels == 1,
-        "нужно 48 кГц моно"
+        "need 48 kHz mono"
     );
     let voice: Vec<f32> = match spec.sample_format {
         hound::SampleFormat::Float => wav.samples::<f32>().collect::<Result<_, _>>()?,
@@ -25,7 +25,7 @@ fn main() -> anyhow::Result<()> {
             .collect::<Result<_, _>>()?,
     };
     std::fs::create_dir_all(dir)?;
-    let mut all = vec![("Без эффектов".to_owned(), DspParams::default())];
+    let mut all = vec![("No effects".to_owned(), DspParams::default())];
     all.extend(standard().into_iter().map(|p| {
         let params = DspParams {
             effects_on: true,
@@ -48,7 +48,7 @@ fn main() -> anyhow::Result<()> {
             })
             .collect();
         let load = started.elapsed().as_secs_f32() / (out.len() as f32 / 48_000.0) * 100.0;
-        // Громкость речи: средняя по громкой четверти кадров.
+        // Speech loudness: the average over the loudest quarter of frames.
         let mut frames: Vec<f32> = out
             .as_chunks::<FRAME>()
             .0
@@ -62,7 +62,7 @@ fn main() -> anyhow::Result<()> {
                 .max(1e-10)
                 .log10();
         let peak = out.iter().fold(0.0f32, |m, x| m.max(x.abs()));
-        println!("{name}: речь {level:.1} дБ, пик {peak:.2}, {load:.1}% ядра");
+        println!("{name}: speech {level:.1} dB, peak {peak:.2}, {load:.1}% of a core");
         let spec = hound::WavSpec {
             channels: 1,
             sample_rate: 48_000,

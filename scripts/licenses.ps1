@@ -1,4 +1,4 @@
-﻿# Собирает лицензии библиотек в один файл. Его прикладывают к релизу вместе с программой.
+# Collects library licences into one file. The release ships it next to the program.
 param([Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
 $meta = cargo metadata --format-version 1 --locked --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json -AsHashtable
@@ -12,4 +12,4 @@ $text = foreach ($p in $packages) {
         ForEach-Object { Get-Content $_ -Raw }
 }
 $text | Set-Content $Out -Encoding utf8
-Write-Host "$($packages.Count) библиотек"
+Write-Host "$($packages.Count) libraries"
