@@ -8,6 +8,9 @@ const SIZES: [u32; 7] = [16, 20, 24, 32, 48, 64, 256];
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/icon.rs");
+    if std::env::var_os("CARGO_CFG_WINDOWS").is_none() {
+        return;
+    }
     let path = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("gromko.ico");
     std::fs::write(&path, ico()).unwrap();
     winresource::WindowsResource::new()

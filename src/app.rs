@@ -1,11 +1,12 @@
 //! Program state: settings, sound, calibration. Lives in the main process, knows nothing about the window.
 
 use crate::{
-    autostart, calibrate,
+    calibrate,
     capture::Capture,
     dsp::DspParams,
     engine::{Devices, Engine, EngineConfig},
     lang::{self, tr},
+    platform::autostart,
     protocol::{Calibration, Request, Snapshot},
     settings::Settings,
     update::{Stage, Updater},
@@ -248,6 +249,7 @@ impl App {
             outputs: self.devices.outputs.clone(),
             auto_input: self.devices.auto_input().map(|d| d.name.clone()),
             auto_output: self.devices.auto_output().map(|d| d.name.clone()),
+            own_mic: self.devices.own_mic.is_some(),
             auto_monitor: self.devices.auto_monitor().map(|d| d.name.clone()),
             sound_on: self.sound_on,
             autostart: self.autostart,

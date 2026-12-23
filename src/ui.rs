@@ -3,11 +3,13 @@
 //! The size is fixed and there is no scrolling: the main page has only what people need every day,
 //! the rest has its own pages. Hints live in a line at the bottom and cover nothing.
 
+#[cfg(windows)]
+use crate::platform::cable;
 use crate::{
-    cable,
     dsp::{DenoiseModel, Effects},
     engine::DeviceInfo,
     lang::{self, Lang, tr},
+    platform,
     profiles::{self, MAX_NAME, MY_VOICE},
     protocol::{self, Calibration, Request, Snapshot},
     settings::Settings,
@@ -17,7 +19,7 @@ use eframe::egui::{self, Color32, FontFamily, FontId, RichText, Slider, Viewport
 use std::{
     io,
     sync::{
-        Arc, Mutex,
+        Arc,
         mpsc::{Receiver, TryRecvError, channel},
     },
     time::{Duration, Instant},
@@ -39,13 +41,9 @@ const HOVER: Color32 = Color32::from_rgb(74, 78, 90);
 const SIZE: [f32; 2] = [380.0, 540.0];
 const MARGIN: i8 = 16;
 
-/// Icons from the Windows system font.
 mod icon {
     pub use crate::icon::{EYES_AND_MOUTH as FACE, SLIME as SHAPE};
-    pub const SETTINGS: &str = "\u{E713}";
-    pub const BACK: &str = "\u{E72B}";
-    pub const HEADPHONES: &str = "\u{E7F6}";
-    pub const DELETE: &str = "\u{E74D}";
+    pub use crate::platform::icon::*;
 }
 
 pub fn run() -> eframe::Result {
@@ -107,7 +105,8 @@ struct Window {
     renaming: Option<Renaming>,
     /// The trash was pressed once, waiting for confirmation.
     deleting: bool,
-    cable: Arc<Mutex<cable::Stage>>,
+    #[cfg(windows)]
+    cable: Arc<std::sync::Mutex<cable::Stage>>,
     error: Option<String>,
 }
 
@@ -145,6 +144,7 @@ impl Window {
             name: None,
             renaming: None,
             deleting: false,
+            #[cfg(windows)]
             cable: Arc::default(),
             error: None,
         }
@@ -296,6 +296,12 @@ impl Window {
             ui.add(egui::Label::new(RichText::new(error).color(RED)).truncate())
                 .on_hover_text(error);
         }
+        #[cfg(windows)]
+        self.cable_ui(ui);
+    }
+
+    #[cfg(windows)]
+    fn cable_ui(&mut self, ui: &mut egui::Ui) {
         let found = self.has_output();
         let stage = self.cable.lock().map(|s| s.clone()).unwrap_or_default();
         match stage {
@@ -344,17 +350,20 @@ impl Window {
         }
     }
 
+    #[cfg(windows)]
     fn sound_settings_button(&mut self, ui: &mut egui::Ui) {
         if ui.button(tr!("Open sound settings")).clicked() {
             self.launch("control", "mmsys.cpl,,0");
         }
     }
 
+    #[cfg(windows)]
     fn launch(&mut self, program: &str, argument: &str) {
         let opened = start(program, argument);
         self.error = opened.err().map(|e| tr!("cannot open: {}", e));
     }
 
+    #[cfg(windows)]
     fn install_cable(&self, ctx: &egui::Context) {
         let (stage, ctx) = (self.cable.clone(), ctx.clone());
         std::thread::spawn(move || {
@@ -376,6 +385,9 @@ impl Window {
 
     /// What other programs call the virtual microphone.
     fn virtual_mic(&self) -> Option<&str> {
+        if self.state.own_mic {
+            return Some("Gromko");
+        }
         let mic = self
             .state
             .inputs
@@ -712,14 +724,16 @@ impl Window {
                 &s.outputs,
                 s.auto_monitor.as_deref(),
             );
-            picker(
-                ui,
-                tr!("Output"),
-                tr!("The virtual cable that other programs take the sound from."),
-                &mut own.output,
-                &s.outputs,
-                s.auto_output.as_deref(),
-            );
+            if !s.own_mic {
+                picker(
+                    ui,
+                    tr!("Output"),
+                    tr!("The virtual cable that other programs take the sound from."),
+                    &mut own.output,
+                    &s.outputs,
+                    s.auto_output.as_deref(),
+                );
+            }
             if let Some(name) = virtual_mic {
                 ui.colored_label(
                     MUTED,
@@ -751,7 +765,11 @@ impl Window {
                 &level,
                 tr!("Makes a quiet microphone louder by itself. Better leave it on."),
             );
-            let start = switch(ui, tr!("Start with Windows"), &mut autostart);
+            let start = match cfg!(windows) {
+                true => tr!("Start with Windows"),
+                false => tr!("Start with the computer"),
+            };
+            let start = switch(ui, start, &mut autostart);
             explain(ui, &start, tr!("Straight to the tray and with sound."));
             knob(
                 ui,
@@ -1082,11 +1100,10 @@ fn paint(ctx: &egui::Context) {
     let usual = fonts.families[&FontFamily::Proportional].clone();
     fonts.families.insert(icons(), usual);
     for (name, file, family) in [
-        // The native Windows font: the standard egui font has no arrows and is wider.
-        ("segoe", "segoeui.ttf", FontFamily::Proportional),
-        ("symbols", "segmdl2.ttf", icons()),
+        ("text", platform::FONT, FontFamily::Proportional),
+        ("symbols", platform::ICON_FONT, icons()),
     ] {
-        if let Ok(font) = std::fs::read(format!(r"C:\Windows\Fonts\{file}")) {
+        if let Some(font) = file.and_then(|file| std::fs::read(file).ok()) {
             let font = Arc::new(egui::FontData::from_owned(font));
             fonts.font_data.insert(name.into(), font);
             fonts
@@ -1404,6 +1421,7 @@ fn picker(
     explain(ui, &line.response, tip);
 }
 
+#[cfg(windows)]
 fn start(program: &str, argument: &str) -> io::Result<()> {
     std::process::Command::new(program)
         .arg(argument)
@@ -1583,6 +1601,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn removed_cable_can_be_installed_again() {
         let mut hands = Hands::new();
@@ -1595,6 +1614,22 @@ mod tests {
         }];
         hands.act(vec![]);
         assert!(hands.find("Install VB-CABLE").is_none());
+    }
+
+    /// A missing letter or icon shows up as an empty box.
+    #[test]
+    fn every_character_has_a_picture() {
+        let hands = Hands::new();
+        let absent = |text: &str, family: FontFamily| -> String {
+            let font = FontId::new(15.0, family);
+            let missing = |c: &char| !hands.ctx.fonts_mut(|f| f.has_glyph(&font, *c));
+            text.chars().filter(missing).collect()
+        };
+        for icon in [icon::SETTINGS, icon::BACK, icon::HEADPHONES, icon::DELETE] {
+            assert_eq!(absent(icon, icons()), "");
+        }
+        let texts = include_str!("../lang/ru.txt").replace(['\r', '\n'], "");
+        assert_eq!(absent(&texts, FontFamily::Proportional), "");
     }
 
     #[test]

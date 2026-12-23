@@ -3,19 +3,18 @@
 //! A running file cannot be overwritten, but it can be renamed. So the previous version stays
 //! nearby as `gromko-old.exe`, and the new one takes its name.
 
-use crate::{lang::tr, net};
+use crate::{
+    lang::tr,
+    platform::{self, net},
+};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
     time::{Duration, Instant},
-};
-use windows_sys::Win32::{
-    Foundation::CloseHandle,
-    System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
 };
 
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
@@ -24,7 +23,7 @@ pub const AFTER_FLAG: &str = "--after";
 
 const LIST: &str = "https://api.github.com/repos/XRenso/gromko/releases?per_page=30";
 const DOWNLOADS: &str = "https://github.com/XRenso/gromko/releases/download/";
-const FILE: &str = "gromko.exe";
+const FILE: &str = platform::RELEASE_FILE;
 /// How often to check without being asked.
 const PAUSE: Duration = Duration::from_secs(3600);
 const MAX_SIZE: u64 = 300 << 20;
@@ -137,7 +136,7 @@ impl Updater {
         if self.begin(Stage::Loading(0.0)) {
             self.work(move |shared| {
                 let bytes = download(&release, |part| lock(shared).stage = Stage::Loading(part))?;
-                replace(&std::env::current_exe()?, &bytes)?;
+                replace(&exe()?, &bytes)?;
                 lock(shared).stage = Stage::Ready;
                 Ok(())
             });
@@ -165,7 +164,7 @@ impl Updater {
     /// Starts the installed version. After success this copy must exit at once.
     pub fn restart(&self, flags: &[&str]) -> bool {
         let start = || -> Result<()> {
-            let exe = std::env::current_exe()?;
+            let exe = exe()?;
             let started = Command::new(&exe)
                 .args(flags)
                 .args([AFTER_FLAG, &std::process::id().to_string()])
@@ -191,13 +190,7 @@ impl Updater {
 
 /// Waits for the previous version to exit, or the new one would take itself for a second copy.
 pub fn wait_for(pid: u32) {
-    unsafe {
-        let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
-        if !process.is_null() {
-            WaitForSingleObject(process, 15_000);
-            CloseHandle(process);
-        }
-    }
+    platform::wait_for(pid);
 }
 
 fn lock(shared: &Mutex<Updates>) -> MutexGuard<'_, Updates> {
@@ -269,10 +262,23 @@ fn download(release: &Release, mut progress: impl FnMut(f32)) -> Result<Vec<u8>>
     Ok(bytes)
 }
 
+/// The file of the program. On Linux the system reports a new name after an update renames the file,
+/// so the first answer stays.
+pub fn exe() -> Result<PathBuf> {
+    static EXE: OnceLock<PathBuf> = OnceLock::new();
+    if EXE.get().is_none() {
+        let _ = EXE.set(std::env::current_exe()?);
+    }
+    Ok(EXE.get().cloned().unwrap_or_default())
+}
+
 /// `gromko.exe` → `gromko-old.exe`. Uses the real name: the file may have been renamed.
 fn sibling(exe: &Path, suffix: &str) -> PathBuf {
-    let name = exe.file_stem().unwrap_or_default().to_string_lossy();
-    exe.with_file_name(format!("{name}-{suffix}.exe"))
+    let name = exe.file_name().unwrap_or_default().to_string_lossy();
+    exe.with_file_name(match name.strip_suffix(".exe") {
+        Some(name) => format!("{name}-{suffix}.exe"),
+        None => format!("{name}-{suffix}"),
+    })
 }
 
 /// Puts the new file in place of the program. If it fails, the previous one stays.
@@ -285,6 +291,7 @@ fn replace(exe: &Path, bytes: &[u8]) -> Result<()> {
         )
     };
     fs::write(&new, bytes).with_context(place)?;
+    platform::make_executable(&new).with_context(place)?;
     if old.exists() {
         fs::remove_file(&old).with_context(|| tr!("the file {} is in use", old.display()))?;
     }
@@ -303,7 +310,7 @@ mod tests {
     fn entry(tag: &str, extra: &str) -> String {
         format!(
             r#"{{"tag_name":"{tag}","draft":false,"prerelease":false,"published_at":"2026-12-23T10:00:00Z",
-            "assets":[{{"name":"gromko.exe","size":3,"digest":"sha256:AB","browser_download_url":"{DOWNLOADS}{tag}/gromko.exe"}}]{extra}}}"#
+            "assets":[{{"name":"{FILE}","size":3,"digest":"sha256:AB","browser_download_url":"{DOWNLOADS}{tag}/gromko.exe"}}]{extra}}}"#
         )
     }
 
@@ -340,17 +347,19 @@ mod tests {
     fn previous_version_stays_nearby() {
         let dir = std::env::temp_dir().join(format!("gromko-update-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let exe = dir.join("мой gromko.exe");
-        fs::write(&exe, "1").unwrap();
-        for next in ["2", "3"] {
-            replace(&exe, next.as_bytes()).unwrap();
+        for name in ["мой gromko.exe", "gromko-linux-x86_64"] {
+            let exe = dir.join(name);
+            fs::write(&exe, "1").unwrap();
+            for next in ["2", "3"] {
+                replace(&exe, next.as_bytes()).unwrap();
+            }
+            let read = |p: &Path| fs::read_to_string(p).unwrap();
+            assert_eq!(
+                (read(&exe), read(&sibling(&exe, "old"))),
+                ("3".into(), "2".into())
+            );
+            assert!(!sibling(&exe, "new").exists());
         }
-        let read = |p: &Path| fs::read_to_string(p).unwrap();
-        assert_eq!(
-            (read(&exe), read(&sibling(&exe, "old"))),
-            ("3".into(), "2".into())
-        );
-        assert!(!sibling(&exe, "new").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

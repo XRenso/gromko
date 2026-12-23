@@ -3,7 +3,7 @@ name: Build
 
 on:
   push:
-    branches: [master]
+    branches: [master, linux]
     tags: ['v*']
     # Text and pictures do not need a build. A tag always builds.
     paths-ignore: ['**.md', 'docs/**']
@@ -68,3 +68,35 @@ jobs:
           ./scripts/licenses.ps1 -Out licenses.txt
           gh release create $env:GITHUB_REF_NAME target/release/gromko.exe licenses.txt `
             --title "Gromko $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes-file notes.md --verify-tag
+
+  # Only checks for now: the file for Linux is not in releases yet.
+  linux:
+    needs: audit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends libpipewire-0.3-dev libclang-dev libdbus-1-dev \
+            libasound2-dev pkg-config pipewire pipewire-bin pipewire-pulse wireplumber pulseaudio-utils \
+            dbus xvfb xauth imagemagick sox espeak-ng jq libxkbcommon-x11-0 libgl1-mesa-dri libegl1 libglx-mesa0
+      - run: rustup update stable --no-self-update
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '.cargo/config.toml') }}
+          restore-keys: ${{ runner.os }}-
+      - run: cargo clippy --release --all-targets --locked -- -D warnings
+      - run: cargo test --release --locked --lib --bins
+      - run: cargo build --release --locked
+      - run: bash .github/linux-check.sh target/release/gromko check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-check
+          path: check
+          if-no-files-found: ignore
