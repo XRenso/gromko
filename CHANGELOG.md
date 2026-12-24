@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.5
+
+- A short delay in Windows no longer cuts the sound of the microphone. This was one of the reasons for clicks.
+- The latency goes back down by itself after a glitch. Before, it stayed high until the sound restarted.
+- If the sound breaks, a small dark plate appears in the corner of the screen instead of the Windows notification. The
+  slime in the tray turns red. A game in exclusive full screen may cover the plate.
+- If the microphone is silent, for example muted with its own button, the window says so, and the slime has a cross
+  instead of the mouth.
+- The log shows what caused a glitch: a slow denoiser or a late microphone.
+
+**По-русски:** короткая задержка в Windows больше не вырезает звук микрофона, это была одна из причин щелчков.
+Задержка голоса после сбоя сама возвращается к маленькой. Если звук прервался, вместо уведомления Windows в углу экрана появляется
+маленькая тёмная плашка, а слайм в трее краснеет. В полноэкранном режиме игра может её закрыть. Если микрофон молчит,
+например выключен своей кнопкой, окно говорит об этом, а у слайма вместо рта крестик.
+
 ## 0.1.4
 
 - The settings are simpler. Things you rarely need are on the new "Advanced" page: the click guard, the error log and
