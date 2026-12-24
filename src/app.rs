@@ -22,6 +22,8 @@ const RETURN: Duration = Duration::from_secs(10);
 const SETTLE: Duration = Duration::from_secs(90);
 /// Do not write the file on every slider move.
 const SAVE_DELAY: Duration = Duration::from_millis(700);
+/// Tell the person about lost sound after this time: a short break fixes itself.
+const PATIENCE: Duration = Duration::from_secs(5);
 /// How often glitches may go to the log. The times help to find what causes them.
 const GLITCH_NOTE: Duration = Duration::from_secs(60);
 
@@ -46,6 +48,8 @@ pub struct App {
     /// The user wants sound. If it stops, we try again.
     sound_on: bool,
     last_try: Option<Instant>,
+    /// When working sound stopped by itself, if the person does not know it yet.
+    lost: Option<Instant>,
     /// The glitches that are already in the log, and when we looked.
     noted: (Option<Instant>, u32, u32),
     /// The microphone we listen to now.
@@ -81,6 +85,7 @@ impl App {
             engine: None,
             sound_on: false,
             last_try: None,
+            lost: None,
             noted: (None, 0, 0),
             input: None,
             used_output: None,
@@ -106,7 +111,6 @@ impl App {
         self.sound_on
     }
 
-    /// The sound is really running.
     /// How the slime in the tray looks.
     pub fn look(&self) -> Look {
         match &self.engine {
@@ -308,6 +312,7 @@ impl App {
             self.stop();
             self.report(tr!("The sound stopped: {}", reason));
             self.last_try = Some(Instant::now());
+            self.lost = Some(Instant::now());
         }
         self.note_glitches();
         if self.sound_on
@@ -332,6 +337,15 @@ impl App {
         if self.save_at.is_some_and(|t| Instant::now() >= t) {
             self.save();
         }
+    }
+
+    /// Time to tell that nobody hears the person: the window is usually closed.
+    /// `true` once for every loss. A late microphone right after login is not a loss.
+    pub fn sound_lost(&mut self) -> bool {
+        if self.engine.is_some() || !self.sound_on {
+            self.lost = None;
+        }
+        self.lost.take_if(|t| t.elapsed() >= PATIENCE).is_some()
     }
 
     fn note_glitches(&mut self) {
@@ -474,6 +488,23 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lost_sound_is_told_once_and_not_at_once() {
+        let mut app = App::new(false);
+        app.sound_on = true;
+        assert!(!app.sound_lost(), "a late microphone after login");
+
+        app.lost = Some(Instant::now());
+        assert!(!app.sound_lost(), "it may come back in a moment");
+        app.lost = Instant::now().checked_sub(PATIENCE);
+        assert!(app.sound_lost());
+        assert!(!app.sound_lost(), "only once");
+
+        app.lost = Instant::now().checked_sub(PATIENCE);
+        app.sound_on = false;
+        assert!(!app.sound_lost(), "the person turned it off");
+    }
 
     #[test]
     fn slime_in_the_tray_shows_trouble() {

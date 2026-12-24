@@ -76,6 +76,7 @@ Microphone → auto volume → denoiser → profile effects → VB-CABLE → Dis
 | `src/autostart.rs` | start with Windows |
 | `src/lang.rs`, `lang/ru.txt` | languages |
 | `src/log.rs` | the log of errors and crashes |
+| `src/notice.rs` | the small plate on the screen when the sound breaks |
 | `src/icon.rs`, `build.rs` | the slime: tray, window and file icon |
 
 - **New text in the window:** write English inside `tr!`. Add the Russian line to `lang/ru.txt` if you can.

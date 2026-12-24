@@ -203,6 +203,7 @@ device not found = устройство не найдено
 the chosen microphone is not connected = выбранный микрофон не подключён
 the microphone disconnected = микрофон отключился
 the output disconnected = выход отключился
+People cannot hear you = Тебя не слышно
 the output does not respond = выход не отвечает
 The window did not open: {} = Окно не открылось: {}
 mistake in {} = ошибка в {}

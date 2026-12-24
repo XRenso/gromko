@@ -181,11 +181,16 @@ looked the same there, and nobody could tell them apart.
 - A new setting: first try to do it by itself or with a good default, then "Advanced", and only then the settings.
 - The chosen voice has a "⋯" button with the same menu as the right click. Before, a label had to explain the click.
 
-## D-22. The slime in the tray shows that the sound broke
+## D-22. The slime in the tray and a small plate show that the sound broke
 The window is usually closed, and a person kept talking without knowing that nobody hears them. In 0.1.4 this was a
 Windows notification after 5 s. It was ugly and distracted from the game, so it is gone.
 Now the slime in the tray turns red, and the reason is shown when the mouse points at it. Windows only gives a number
 for a lost device, so the program says in words what disconnected.
+A small dark plate also appears in the top left corner, like in the Discord overlay, because the tray is hidden behind a
+game. Rules: only when working sound broke by itself and did not come back in 5 s, once for every loss, 6 s on the
+screen, no sound. If the person turned the sound off, or the microphone is silent, there is no plate. Clicks go through
+it, and it does not take the focus. It is a bare Windows window in the main process. Nothing is put into the game, so a
+game that takes the whole screen for itself (exclusive full screen) may cover it.
 
 ## D-23. A larger microphone buffer
 Windows gave the microphone a buffer of about 20 ms. If our thread woke up later than that, the sound was lost, and

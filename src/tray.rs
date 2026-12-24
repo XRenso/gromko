@@ -8,7 +8,9 @@ use crate::{
     autostart,
     icon::{self, Look},
     lang::{self, Lang, tr},
-    log, profiles,
+    log,
+    notice::Notice,
+    profiles,
     protocol::{self, Request, Snapshot},
 };
 use anyhow::{Context, Result};
@@ -53,6 +55,7 @@ pub fn run(start: bool, hidden: bool) -> Result<()> {
         app.report(format!("{e:#}"));
     }
     let mut tray = Tray::new(events.clone())?;
+    let mut notice = None;
     let mut window = Window {
         process: None,
         events: events.clone(),
@@ -99,6 +102,13 @@ pub fn run(start: bool, hidden: bool) -> Result<()> {
             tray = Tray::new(events.clone())?;
         }
         tray.sync(&app);
+        if app.sound_lost() {
+            notice = Notice::show(tr!("People cannot hear you"))
+                .inspect_err(|e| log::write(&format!("No notice on the screen: {e:#}")))
+                .ok();
+        }
+        // The sound is back, or the person turned it off: there is nothing to tell.
+        notice.take_if(|n| n.is_over() || app.look() != Look::Sick);
         wait_for_messages();
     }
 }

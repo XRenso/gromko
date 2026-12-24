@@ -15,6 +15,7 @@ mod icon;
 pub mod lang;
 pub mod log;
 mod net;
+mod notice;
 pub mod profiles;
 pub mod protocol;
 pub mod settings;
