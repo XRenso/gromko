@@ -1,0 +1,21 @@
+# The "Install VB-CABLE" button starts only the file whose SHA-256 is in src/cable.rs. If VB-Audio
+# publishes another file, the button stops working. This check fails then, and GitHub writes an email.
+name: VB-CABLE file
+
+on:
+  schedule:
+    - cron: '17 6 * * 1' # every Monday
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: bash scripts/check-cable.sh

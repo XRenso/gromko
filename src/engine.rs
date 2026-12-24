@@ -173,6 +173,8 @@ struct Shared {
     queue_ms: Gauge,
     output_ms: Gauge,
     glitches: AtomicU32,
+    /// How many of them are sound that the microphone lost before we got it.
+    mic_gaps: AtomicU32,
     failure: Mutex<Option<String>>,
 }
 
@@ -184,10 +186,12 @@ impl Shared {
     }
 
     /// Devices warm up during the first second, nobody hears these glitches.
-    fn glitch(&self, count: u32) {
-        if self.started.get_or_init(Instant::now).elapsed() > Duration::from_secs(1) {
+    fn glitch(&self, count: u32) -> bool {
+        let heard = self.started.get_or_init(Instant::now).elapsed() > Duration::from_secs(1);
+        if heard {
             self.glitches.fetch_add(count, Relaxed);
         }
+        heard
     }
 }
 
@@ -202,6 +206,9 @@ pub struct Stats {
     /// Its parts: microphone, processing, queue, output.
     pub latency_parts: [f32; 4],
     pub glitches: u32,
+    /// The part of `glitches` that no reserve can fix: the microphone itself lost sound.
+    #[serde(default)]
+    pub mic_gaps: u32,
 }
 
 /// Works while it exists: `drop` stops the sound.
@@ -242,8 +249,10 @@ impl Engine {
             filled: 0,
             shared: shared.clone(),
         };
-        let input = open_input(&find(&config.input)?, worker, &shared)
-            .context(tr!("cannot open the microphone"))?;
+        let microphone =
+            find(&config.input).context(tr!("the chosen microphone is not connected"))?;
+        let input =
+            open_input(&microphone, worker, &shared).context(tr!("cannot open the microphone"))?;
 
         if let Some(output) = &mut output {
             output.play(&shared)?;
@@ -315,6 +324,7 @@ impl Engine {
             latency_ms: self.has_output().then_some(parts.iter().sum()),
             latency_parts: parts,
             glitches: s.glitches.load(Relaxed),
+            mic_gaps: s.mic_gaps.load(Relaxed),
         }
     }
 }
@@ -328,12 +338,28 @@ fn find(id: &str) -> Result<Device> {
         .context(tr!("device not found"))
 }
 
-fn on_error(shared: &Arc<Shared>) -> impl FnMut(cpal::Error) + Send + 'static {
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Microphone,
+    Output,
+}
+
+fn on_error(side: Side, shared: &Arc<Shared>) -> impl FnMut(cpal::Error) + Send + 'static {
     let shared = shared.clone();
     move |e| match e.kind() {
         ErrorKind::Xrun => {
-            shared.glitch(1);
+            if shared.glitch(1) && side == Side::Microphone {
+                shared.mic_gaps.fetch_add(1, Relaxed);
+            }
         }
+        // Windows only gives a number here, and people do not understand it.
+        ErrorKind::DeviceNotAvailable => shared.fail(
+            match side {
+                Side::Microphone => tr!("the microphone disconnected"),
+                Side::Output => tr!("the output disconnected"),
+            }
+            .to_owned(),
+        ),
         // The sound goes on, only with normal priority.
         ErrorKind::RealtimeDenied => {}
         _ => shared.fail(e.to_string()),
@@ -433,7 +459,7 @@ fn open_input(device: &Device, mut worker: Worker, shared: &Arc<Shared>) -> Resu
                 resampler.push(mono, step, |x| worker.push(x));
             }
         },
-        on_error(shared),
+        on_error(Side::Microphone, shared),
         None,
     )?)
 }
@@ -511,7 +537,7 @@ fn open_output(
             let t = info.timestamp();
             feed.fill(data, ms(t.playback.saturating_duration_since(t.callback)));
         },
-        on_error(shared),
+        on_error(Side::Output, shared),
         None,
     )?;
     Ok((Output::Normal(stream), tx))

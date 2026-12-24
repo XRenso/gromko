@@ -14,7 +14,10 @@ use crate::{
     settings::Settings,
     update::{self, Stage},
 };
-use eframe::egui::{self, Color32, FontFamily, FontId, RichText, Slider, ViewportCommand};
+use eframe::egui::{
+    self, Color32, FontFamily, FontId, RichText, Slider, ViewportCommand,
+    containers::menu::MenuButton,
+};
 use std::{
     io,
     sync::{
@@ -47,6 +50,10 @@ mod icon {
     pub const BACK: &str = "\u{E72B}";
     pub const HEADPHONES: &str = "\u{E7F6}";
     pub const DELETE: &str = "\u{E74D}";
+    pub const MORE: &str = "\u{E712}";
+    pub const NEXT: &str = "\u{E76C}";
+    pub const OPEN_FILE: &str = "\u{E8A7}";
+    pub const UNDO: &str = "\u{E7A7}";
 }
 
 pub fn run() -> eframe::Result {
@@ -76,6 +83,7 @@ enum Page {
     Voice,
     Calibration,
     Settings,
+    Advanced,
     Versions,
 }
 
@@ -109,7 +117,7 @@ struct Window {
     /// The trash was pressed once, waiting for confirmation.
     deleting: bool,
     cable: Arc<Mutex<cable::Stage>>,
-    /// When the hint about the default output last asked for the device list.
+    /// When the window last asked for the device list by itself.
     rescanned: Option<Instant>,
     error: Option<String>,
 }
@@ -361,7 +369,7 @@ impl Window {
         self.error = opened.err().map(|e| tr!("cannot open: {}", e));
     }
 
-    /// The hint must go away by itself when the person fixes the output.
+    /// The device list stays fresh by itself: no button for it. Reading it takes about 8 ms.
     fn rescan_later(&mut self, ctx: &egui::Context) {
         const PAUSE: Duration = Duration::from_secs(2);
         if self.rescanned.is_none_or(|t| t.elapsed() >= PAUSE) {
@@ -403,14 +411,21 @@ impl Window {
     }
 
     fn profiles_ui(&mut self, ui: &mut egui::Ui) {
-        let chosen = self.settings.profile().is_some();
+        let current = self.settings.profile_index();
+        let chosen = current.is_some();
+        let mut action = None;
         row(ui, tr!("Voice"), |ui| {
-            if chosen && ui.button(tr!("Tune")).clicked() {
-                self.open(Page::Voice);
-            }
-            if !self.settings.profiles.is_empty() {
-                let hint = RichText::new(tr!("right click: menu")).size(13.0);
-                ui.label(hint.color(MUTED));
+            let Some(i) = current else { return };
+            // The same menu as on the right click, but people can see it.
+            let dots = RichText::new(icon::MORE).font(FontId::new(16.0, icons()));
+            let dots = egui::Button::new(dots).min_size(egui::vec2(32.0, 28.0));
+            let (dots, menu) = MenuButton::from_button(dots).ui(ui, |ui| profile_menu(ui, false));
+            dots.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, true, tr!("Voice menu"))
+            });
+            action = menu.and_then(|m| m.inner).map(|a| (i, a));
+            if ui.button(tr!("Tune")).clicked() {
+                action = Some((i, Action::Tune));
             }
         });
         let has_output = self.has_output();
@@ -428,7 +443,6 @@ impl Window {
                 if chip(ui, tr!("Normal"), !chosen).clicked() {
                     s.select_profile(None);
                 }
-                let mut action = None;
                 for (i, p) in s.profiles.iter().enumerate() {
                     if let Some(renaming) = &mut self.renaming
                         && renaming.index == i
@@ -443,7 +457,7 @@ impl Window {
                         action = Some((i, Action::Select));
                     }
                     chip.context_menu(|ui| {
-                        if let Some(chosen) = profile_menu(ui) {
+                        if let Some(chosen) = profile_menu(ui, true) {
                             action = Some((i, chosen));
                         }
                     });
@@ -540,7 +554,7 @@ impl Window {
             (Tab::Effects, tr!("Effects")),
             (Tab::Headset, tr!("Old microphone")),
         ];
-        segments(ui, &mut self.tab, &tabs);
+        segments(ui, &mut self.tab, &tabs, CARD);
         ui.add_space(4.0);
         let effects = &mut self.settings.dsp.effects;
         match self.tab {
@@ -677,7 +691,8 @@ impl Window {
                 let mine = s.profiles.iter().position(|p| p.name == MY_VOICE);
                 let mut on = s.profile == MY_VOICE;
                 let was = on;
-                segments(ui, &mut on, &[(false, tr!("Before")), (true, tr!("After"))]);
+                let both = [(false, tr!("Before")), (true, tr!("After"))];
+                segments(ui, &mut on, &both, CARD);
                 if on != was {
                     s.select_profile(mine.filter(|_| on));
                 }
@@ -714,6 +729,7 @@ impl Window {
         let mut autostart = s.autostart;
         let mut changed = false;
         card(ui, |ui| {
+            tight(ui);
             picker(
                 ui,
                 tr!("Microphone"),
@@ -747,22 +763,21 @@ impl Window {
                 own.output = output;
             }
             if let Some(name) = virtual_mic {
-                ui.colored_label(
-                    MUTED,
-                    tr!("In Discord and games choose the microphone \"{}\".", name),
-                );
+                let text = tr!("Microphone for Discord and games: {}", name);
+                ui.label(RichText::new(text).size(13.0).color(MUTED));
             }
         });
         card(ui, |ui| {
+            tight(ui);
             let model = &mut own.dsp.denoise.model;
             let line = ui.horizontal(|ui| {
-                ui.label(tr!("Denoiser"));
-                ui.add_space(70.0);
-                let models = [
-                    (DenoiseModel::Strong, tr!("Strong")),
-                    (DenoiseModel::Light, tr!("Light")),
-                ];
-                segments(ui, model, &models);
+                row(ui, tr!("Denoiser"), |ui| {
+                    let models = [
+                        (DenoiseModel::Strong, tr!("Strong")),
+                        (DenoiseModel::Light, tr!("Light")),
+                    ];
+                    segments_in_row(ui, model, &models);
+                });
             });
             explain(
                 ui,
@@ -777,62 +792,128 @@ impl Window {
                 &level,
                 tr!("Makes a quiet microphone louder by itself. Better leave it on."),
             );
+        });
+        let mut next = None;
+        card(ui, |ui| {
+            tight(ui);
             let start = switch(ui, tr!("Start with Windows"), &mut autostart);
             explain(ui, &start, tr!("Straight to the tray and with sound."));
-            knob(
-                ui,
-                tr!("Click guard"),
-                tr!("If you hear clicks in a game, add more. Less means lower latency."),
-                Slider::new(&mut own.buffer_ms, 3.0..=40.0)
-                    .step_by(1.0)
-                    .custom_formatter(|v, _| tr!("{} ms", format!("{v:.0}"))),
-            );
             changed = start.clicked();
+            row(ui, tr!("Language"), |ui| {
+                // Each name in its own language: people look for what they can read.
+                let names = [(Lang::Russian, "Русский"), (Lang::English, "English")];
+                let mut language = lang::current();
+                segments_in_row(ui, &mut language, &names);
+                if language != lang::current() {
+                    own.language = Some(language);
+                }
+            });
+            if line_button(ui, tr!("Advanced"), "", icon::NEXT).clicked() {
+                next = Some(Page::Advanced);
+            }
+            if line_button(ui, tr!("Version"), update::CURRENT, icon::NEXT).clicked() {
+                next = Some(Page::Versions);
+            }
         });
         if changed {
             self.ask(Request::Autostart(autostart));
         }
+        if let Some(page) = next {
+            if page == Page::Versions {
+                self.ask(Request::CheckUpdates);
+            }
+            self.open(page);
+            return;
+        }
+        // Without focus (a game is running) nobody looks at the list.
+        if ui.input(|i| i.viewport().focused.unwrap_or(true)) {
+            self.rescan_later(ui.ctx());
+        }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-            ui.horizontal(|ui| {
-                if ui.button(tr!("Version {}", update::CURRENT)).clicked() {
-                    self.ask(Request::CheckUpdates);
-                    self.open(Page::Versions);
-                }
-                // Its own name in its own language: people look for what they can read.
-                let (name, other) = match lang::current() {
-                    Lang::Russian => ("English", Lang::English),
-                    Lang::English => ("Русский", Lang::Russian),
-                };
-                if ui.button(name).clicked() {
-                    self.settings.language = Some(other);
-                }
-                if let Some(s) = &self.state.stats {
-                    let load = s.load * 100.0;
-                    let text = tr!("{}% core · {} glitches", format!("{load:.0}"), s.glitches);
-                    ui.colored_label(MUTED, text);
-                }
-            });
-            ui.horizontal(|ui| {
-                if ui.button(tr!("Find devices")).clicked() {
-                    self.ask(Request::RescanDevices);
-                }
-                let log = ui.button(tr!("Log"));
-                if log.clicked() {
-                    self.launch("notepad", &log::path().to_string_lossy());
-                }
-                let what =
-                    "Errors and device names, no voice. Send it to the author if something breaks.";
-                explain(ui, &log, lang::translate(what));
-                if self.settings.missing_standard().next().is_some()
-                    && ui.button(tr!("Restore profiles")).clicked()
-                {
-                    self.settings.restore_standard();
-                }
-            });
             hint_ui(
                 ui,
                 tr!("Closing the window hides it in the tray, the microphone keeps working."),
             );
+        });
+    }
+
+    /// What people need only when something is wrong.
+    fn advanced_ui(&mut self, ui: &mut egui::Ui) {
+        if header(ui, tr!("Advanced")) {
+            self.open(Page::Settings);
+            return;
+        }
+        ui.add_space(4.0);
+        card(ui, |ui| {
+            tight(ui);
+            knob(
+                ui,
+                tr!("Click guard"),
+                tr!("If you hear clicks in a game, add more. Less means lower latency."),
+                Slider::new(&mut self.settings.buffer_ms, 3.0..=40.0)
+                    .step_by(1.0)
+                    .custom_formatter(|v, _| tr!("{} ms", format!("{v:.0}"))),
+            );
+            // Next to the knob: here people see what it changes.
+            let stats = self.state.stats.as_ref();
+            let value = |text: Option<String>| text.unwrap_or_else(|| "–".into());
+            let glitches = value(stats.map(|s| s.glitches.to_string()));
+            let latency = stats.and_then(|s| s.latency_ms);
+            let latency = value(latency.map(|ms| tr!("{} ms", format!("{ms:.0}"))));
+            let load = value(stats.map(|s| tr!("{}% of a core", format!("{:.0}", s.load * 100.0))));
+            for (name, value, tip) in [
+                (
+                    tr!("Glitches"),
+                    glitches,
+                    tr!(
+                        "Breaks in the sound since it was turned on. If the number grows, move the knob right."
+                    ),
+                ),
+                (
+                    tr!("Latency"),
+                    latency,
+                    tr!("The way of your voice from the microphone to other programs."),
+                ),
+                (
+                    tr!("Processor"),
+                    load,
+                    tr!("Too much for this computer? Choose the light denoiser."),
+                ),
+            ] {
+                let line = ui.horizontal(|ui| row(ui, name, |ui| ui.colored_label(MUTED, value)));
+                explain(ui, &line.response, tip);
+            }
+        });
+        card(ui, |ui| {
+            tight(ui);
+            let log = line_button(ui, tr!("Error log"), "", icon::OPEN_FILE);
+            explain(
+                ui,
+                &log,
+                tr!(
+                    "Errors and device names, no voice. Send it to the author if something breaks."
+                ),
+            );
+            if log.clicked() {
+                self.launch("notepad", &log::path().to_string_lossy());
+            }
+            if self.settings.missing_standard().next().is_some() {
+                let restore = line_button(ui, tr!("Restore profiles"), "", icon::UNDO);
+                explain(
+                    ui,
+                    &restore,
+                    tr!("Brings back the standard voices you deleted. Yours stay."),
+                );
+                if restore.clicked() {
+                    self.settings.restore_standard();
+                }
+            }
+        });
+        if let Some(error) = &self.error {
+            ui.colored_label(RED, error);
+        }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+            hint_ui(ui, tr!("Point at a setting to see what it does."));
         });
     }
 
@@ -930,6 +1011,7 @@ impl eframe::App for Window {
                 Page::Voice => self.voice_ui(ui),
                 Page::Calibration => self.calibration_ui(ui),
                 Page::Settings => self.settings_ui(ui),
+                Page::Advanced => self.advanced_ui(ui),
                 Page::Versions => self.versions_ui(ui),
             });
     }
@@ -1064,11 +1146,14 @@ enum Action {
     Remove,
 }
 
-/// The right click menu. Delete is one step deeper, so that nobody hits it by accident.
-fn profile_menu(ui: &mut egui::Ui) -> Option<Action> {
+/// The menu of a voice. Delete is one step deeper, so that nobody hits it by accident.
+/// `tune`: the chosen voice has its own "Tune" button, the others need it here.
+fn profile_menu(ui: &mut egui::Ui, tune: bool) -> Option<Action> {
     let mut chosen = None;
+    if tune && ui.button(tr!("Tune")).clicked() {
+        chosen = Some(Action::Tune);
+    }
     for (text, action) in [
-        (tr!("Tune"), Action::Tune),
         (tr!("Rename"), Action::StartRename),
         (tr!("Make a copy"), Action::Copy),
     ] {
@@ -1272,27 +1357,60 @@ fn chip(ui: &mut egui::Ui, text: &str, chosen: bool) -> egui::Response {
     response
 }
 
-/// A switch across the whole width: exactly one option is selected.
-fn segments<T: Copy + PartialEq>(ui: &mut egui::Ui, value: &mut T, all: &[(T, &str)]) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        // Share the space by label length, or a long label does not fit.
-        let letters: usize = all.iter().map(|(_, text)| text.chars().count() + 4).sum();
-        let free = ui.available_width() - 4.0 * (all.len() - 1) as f32;
-        for (item, text) in all {
-            let part = (text.chars().count() + 4) as f32 / letters as f32;
-            let chosen = value == item;
-            let button = filled(text, if chosen { LIGHT } else { CARD })
-                .min_size(egui::vec2(free * part, 30.0));
-            let response = ui.add(button);
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::RadioButton, true, chosen, *text)
-            });
-            if response.clicked() {
-                *value = *item;
-            }
+/// A switch across the whole width: exactly one option is selected. All options share one background,
+/// so it is clear that they belong together.
+fn segments<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    value: &mut T,
+    all: &[(T, &str)],
+    back: Color32,
+) {
+    let size = egui::vec2(ui.available_width(), 28.0);
+    let (track, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    ui.painter().rect_filled(track, 8.0, back);
+    // Share the space by label length, or a long label does not fit.
+    let letters: usize = all.iter().map(|(_, text)| text.chars().count() + 4).sum();
+    let mut left = track.left();
+    for (item, text) in all {
+        let part = (text.chars().count() + 4) as f32 / letters as f32;
+        let rect = egui::Rect::from_min_size(
+            egui::pos2(left, track.top()),
+            egui::vec2(track.width() * part, track.height()),
+        );
+        left = rect.right();
+        let chosen = value == item;
+        let (fill, color) = match chosen {
+            true => (LIGHT, BACK),
+            false => (Color32::TRANSPARENT, MUTED),
+        };
+        let button = egui::Button::new(RichText::new(*text).color(color)).fill(fill);
+        // A child takes no space in the parent, so the page does not get wider.
+        let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        // Or the text makes the button taller than the track.
+        inside.spacing_mut().button_padding.y = 0.0;
+        let response = inside.put(rect, button);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::Role::RadioButton, true, chosen, *text)
+        });
+        if response.clicked() {
+            *value = *item;
         }
-    });
+    }
+}
+
+/// Lists and segments in the settings have one width, so their edges make one line.
+const CONTROL_WIDTH: f32 = 214.0;
+
+/// Segments on the right side of a `row`.
+fn segments_in_row<T: Copy + PartialEq>(ui: &mut egui::Ui, value: &mut T, all: &[(T, &str)]) {
+    let size = egui::vec2(CONTROL_WIDTH, 28.0);
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    ui.allocate_ui_with_layout(size, layout, |ui| segments(ui, value, all, BACK));
+}
+
+/// Rows inside a card stand closer to each other than the cards.
+fn tight(ui: &mut egui::Ui) {
+    ui.spacing_mut().item_spacing.y = 6.0;
 }
 
 /// Label on the left, controls on the right. Inside `add` the order is right to left.
@@ -1341,6 +1459,33 @@ fn switch(ui: &mut egui::Ui, text: &str, on: &mut bool) -> egui::Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// A row that opens something: label, current value, icon. A click anywhere in the row works.
+fn line_button(ui: &mut egui::Ui, text: &str, value: &str, icon: &str) -> egui::Response {
+    let size = egui::vec2(ui.available_width(), 28.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{text} {value}"))
+    });
+    let painter = ui.painter();
+    let around = rect.expand2(egui::vec2(8.0, 2.0));
+    if response.hovered() {
+        painter.rect_filled(around, 8.0, CONTROL);
+    }
+    if response.has_focus() {
+        let ring = egui::Stroke::new(1.5, TEXT);
+        painter.rect_stroke(around, 8.0, ring, egui::StrokeKind::Inside);
+    }
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let left = egui::Align2::LEFT_CENTER;
+    painter.text(rect.left_center(), left, text, body.clone(), TEXT);
+    let right = egui::Align2::RIGHT_CENTER;
+    let small = FontId::new(12.0, icons());
+    painter.text(rect.right_center(), right, icon, small, MUTED);
+    let before_icon = rect.right_center() - egui::vec2(20.0, 0.0);
+    painter.text(before_icon, right, value, body, MUTED);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// A setting in one row: label, slider, value.
 fn knob(ui: &mut egui::Ui, text: &str, tip: &'static str, slider: Slider) {
     let line = ui.horizontal(|ui| {
@@ -1350,6 +1495,8 @@ fn knob(ui: &mut egui::Ui, text: &str, tip: &'static str, slider: Slider) {
             ui.set_min_width(118.0);
             ui.add(egui::Label::new(text).selectable(false));
         });
+        // All values have one width, so their right edges make one line.
+        ui.spacing_mut().interact_size.x = 58.0;
         ui.spacing_mut().slider_width = ui.available_width() - 66.0;
         let slider = ui.add(slider);
         explain(ui, &slider, tip);
@@ -1425,7 +1572,7 @@ fn picker(
         ui.label(label);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             egui::ComboBox::from_id_salt(label)
-                .width(214.0)
+                .width(CONTROL_WIDTH)
                 .truncate()
                 .selected_text(current)
                 .show_ui(ui, |ui| {
@@ -1516,6 +1663,8 @@ mod tests {
                 let mut output = self.ctx.run_ui(input, |ui| match self.window.page {
                     Page::Versions => self.window.versions_ui(ui),
                     Page::Settings => self.window.settings_ui(ui),
+                    Page::Advanced => self.window.advanced_ui(ui),
+                    Page::Voice => self.window.voice_ui(ui),
                     _ => self.window.home_ui(ui),
                 });
                 output.textures_delta.clear();
@@ -1606,6 +1755,27 @@ mod tests {
     }
 
     #[test]
+    fn chosen_voice_has_a_visible_menu() {
+        let left = egui::PointerButton::Primary;
+        let mut hands = Hands::new();
+        assert!(
+            hands.find(icon::MORE).is_none(),
+            "nothing to do with the plain voice"
+        );
+        hands.click("Walkie-talkie", left);
+        hands.click(icon::MORE, left);
+        hands.click("Make a copy", left);
+        assert_eq!(hands.window.settings.profile, "Walkie-talkie 2");
+        hands.click(icon::MORE, left);
+        hands.click("Delete", left);
+        hands.click("Yes, delete", left);
+        assert_eq!(hands.names(), ["Skype 2011", "CS 1.6 kid", "Walkie-talkie"]);
+        hands.click("Walkie-talkie", left);
+        hands.click("Tune", left);
+        assert!(hands.window.page == Page::Voice);
+    }
+
+    #[test]
     fn update_and_rollback_are_one_click_away() {
         use crate::update::Release;
         let mut hands = Hands::new();
@@ -1620,6 +1790,53 @@ mod tests {
         for text in ["Update", "Installed", "Go back", "23.12.2026"] {
             assert!(hands.find(text).is_some(), "not on the page: {text}");
         }
+    }
+
+    #[test]
+    fn pages_fit_into_the_window() {
+        let mut hands = Hands::new();
+        hands.window.settings.select_profile(Some(0));
+        hands.window.state.inputs = vec![DeviceInfo {
+            id: "cable".into(),
+            name: "CABLE Output (VB-Audio Virtual Cable)".into(),
+        }];
+        for (name, page) in [
+            ("home", Page::Home),
+            ("voice", Page::Voice),
+            ("settings", Page::Settings),
+            ("advanced", Page::Advanced),
+        ] {
+            hands.window.page = page;
+            hands.act(vec![]);
+            let edge = hands.shapes.iter().map(|s| s.shape.visual_bounding_rect());
+            let edge = edge
+                .fold(egui::Rect::NOTHING, |all, one| all.union(one))
+                .max;
+            assert!(edge.x <= SIZE[0] + 1.0, "{name} is too wide: {}", edge.x);
+            assert!(edge.y <= SIZE[1] + 1.0, "{name} is too high: {}", edge.y);
+        }
+    }
+
+    #[test]
+    fn rare_things_are_on_the_advanced_page() {
+        let left = egui::PointerButton::Primary;
+        let mut hands = Hands::new();
+        hands.window.page = Page::Settings;
+        hands.act(vec![]);
+        assert!(hands.find("Click guard").is_none());
+        hands.click("Русский", left);
+        assert_eq!(hands.window.settings.language, Some(Lang::Russian));
+
+        hands.click("Advanced", left);
+        assert!(hands.window.page == Page::Advanced);
+        assert!(hands.find("Click guard").is_some());
+        assert!(hands.find("Restore profiles").is_none(), "nothing is lost");
+        let all = hands.names().len();
+        hands.window.settings.remove_profile(0);
+        hands.act(vec![]);
+        hands.click("Restore profiles", left);
+        assert_eq!(hands.names().len(), all);
+        assert!(hands.find("Restore profiles").is_none());
     }
 
     #[test]

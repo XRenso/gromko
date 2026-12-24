@@ -53,7 +53,7 @@ You need [Rust](https://rustup.rs) and the Visual C++ build tools.
 The close button hides the window in the tray, Quit is in the tray menu. `--start` turns the sound on at
 once, `--tray` starts without a window. The settings are in `gromko.toml` next to the program.
 
-Errors and crashes are in `gromko.log` next to it, **Settings → Log** opens the file. It has names of devices and
+Errors and crashes are in `gromko.log` next to it, **Settings → Advanced → Error log** opens the file. It has names of devices and
 folders but no voice, and the program sends it nowhere.
 
 ## How it works

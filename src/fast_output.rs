@@ -16,8 +16,9 @@ use windows::{
         Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0},
         Media::{
             Audio::{
-                AUDCLNT_STREAMFLAGS_EVENTCALLBACK, IAudioClient3, IAudioClock, IAudioRenderClient,
-                IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
+                AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, IAudioClient3,
+                IAudioClock, IAudioRenderClient, IMMDeviceEnumerator, MMDeviceEnumerator,
+                WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
             },
             KernelStreaming::WAVE_FORMAT_EXTENSIBLE,
             Multimedia::{KSDATAFORMAT_SUBTYPE_IEEE_FLOAT, WAVE_FORMAT_IEEE_FLOAT},
@@ -167,7 +168,11 @@ impl Client {
             let _ = AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut 0);
         }
         if let Err(e) = self.run(&mut fill, stop) {
-            failed(format!("{e:#}"));
+            let code = e.downcast_ref::<windows::core::Error>().map(|e| e.code());
+            failed(match code {
+                Some(AUDCLNT_E_DEVICE_INVALIDATED) => tr!("the output disconnected").to_owned(),
+                _ => format!("{e:#}"),
+            });
         }
     }
 

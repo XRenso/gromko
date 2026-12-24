@@ -21,6 +21,9 @@ use tray_icon::{
     Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
     menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
 };
+use windows::Win32::UI::Shell::{
+    NIF_INFO, NIIF_WARNING, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
+};
 use windows_sys::Win32::{
     Foundation::{ERROR_ALREADY_EXISTS, GetLastError, WAIT_OBJECT_0},
     System::Threading::{
@@ -98,6 +101,9 @@ pub fn run(start: bool, hidden: bool) -> Result<()> {
             tray = Tray::new(events.clone())?;
         }
         tray.sync(&app);
+        if let Some(text) = app.sound_lost() {
+            tray.notify(tr!("People cannot hear you"), &text);
+        }
         wait_for_messages();
     }
 }
@@ -386,6 +392,35 @@ impl Tray {
     }
 }
 
+impl Tray {
+    /// A Windows notification from our icon. During a full screen game Windows itself keeps it silent.
+    fn notify(&self, title: &str, text: &str) -> bool {
+        let mut data = NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: windows::Win32::Foundation::HWND(self.icon.window_handle()),
+            uFlags: NIF_INFO,
+            dwInfoFlags: NIIF_WARNING,
+            ..Default::default()
+        };
+        copy_text(&mut data.szInfoTitle, title);
+        copy_text(&mut data.szInfo, text);
+        // The library hides the number of the icon. The window has only one icon, the numbers start
+        // from 1, and a wrong number does nothing.
+        (1..100).any(|id| {
+            data.uID = id;
+            unsafe { Shell_NotifyIconW(NIM_MODIFY, &data).as_bool() }
+        })
+    }
+}
+
+/// Cuts a long text and always leaves a zero at the end.
+fn copy_text(to: &mut [u16], text: &str) {
+    let room = to.len() - 1;
+    for (to, from) in to[..room].iter_mut().zip(text.encode_utf16()) {
+        *to = from;
+    }
+}
+
 fn check_item(item: Item, text: &str) -> CheckMenuItem {
     CheckMenuItem::with_id(item.id(), text, true, false, None)
 }
@@ -433,6 +468,16 @@ mod tests {
             assert_eq!(Item::parse(&item.id()), Some(item));
         }
         assert_eq!(Item::parse("Profile(x)"), None);
+    }
+
+    /// Shows a real icon and a real notification: `cargo test notification -- --ignored`.
+    #[test]
+    #[ignore]
+    fn notification_is_shown() {
+        let tray = Tray::new(Events::new().0).unwrap();
+        assert!(tray.notify("Gromko", &"test ".repeat(100)));
+        wait_for_messages();
+        std::thread::sleep(std::time::Duration::from_secs(3));
     }
 
     #[test]

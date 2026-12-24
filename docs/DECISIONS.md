@@ -152,7 +152,7 @@ A Mac version is not planned.
 
 ## D-19. English code, two languages in the window
 English is the main language, so that anybody can work on the code. The window follows the language of Windows,
-and the settings have a button to switch. English text lives in the code inside `tr!`, Russian in `lang/ru.txt`:
+and the settings have a switch. English text lives in the code inside `tr!`, Russian in `lang/ru.txt`:
 a developer without Russian just writes English, and nothing breaks.
 Standard profiles are stored under English names and shown in the current language.
 
@@ -160,5 +160,25 @@ Standard profiles are stored under English names and shown in the current langua
 On another computer there was nothing to look at: the release has no console, and a crash left no trace.
 Now `gromko.log` keeps starts, sound restarts with glitches and latency, errors and crashes. The window runs the
 graphics driver, so the main process also writes down the code with which the window closed.
+Glitches go to the log once a minute, with the number that the microphone itself lost: Windows marks such gaps, and
+no reserve can fix them. The times help to find what causes them.
 A repeated error is written once. After 1 MB the file becomes `gromko-old.log`.
 The program does not send reports by itself: that would need consent and a server, and a person can send the file.
+
+## D-21. Order in the settings
+Every new function got a button at the bottom of the settings. An action, a link, a language switch and statistics
+looked the same there, and nobody could tell them apart.
+- One look for one kind of thing: a switch for on and off, segments for 2-3 options, a list for devices, a row with
+  an arrow for a page. Statistics are plain text. The right edges of all controls make one line.
+- Settings: devices, sound, program. Things people need only when something is wrong are on the "Advanced" page:
+  the click guard with the glitch count next to it, the log, the return of deleted profiles.
+- There is no "Find devices" button: while the settings are open and in focus, the list is read again every 2 s.
+  Reading takes about 8 ms and does not touch the sound.
+- A new setting: first try to do it by itself or with a good default, then "Advanced", and only then the settings.
+- The chosen voice has a "⋯" button with the same menu as the right click. Before, a label had to explain the click.
+
+## D-22. A notification when the sound breaks
+The window is usually closed, and a person kept talking without knowing that nobody hears them. If working sound stops
+by itself and does not come back in 5 s, the tray icon shows one Windows notification. A microphone that is late after
+login does not count: the sound had not worked yet. Windows only gives a number for a lost device, so the program
+says in words what disconnected.

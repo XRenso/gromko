@@ -21,6 +21,10 @@ const RETURN: Duration = Duration::from_secs(10);
 const SETTLE: Duration = Duration::from_secs(90);
 /// Do not write the file on every slider move.
 const SAVE_DELAY: Duration = Duration::from_millis(700);
+/// Tell the person about lost sound after this time: a short break fixes itself.
+const PATIENCE: Duration = Duration::from_secs(5);
+/// How often glitches may go to the log. The times help to find what causes them.
+const GLITCH_NOTE: Duration = Duration::from_secs(60);
 
 /// Calibration progress.
 enum Step {
@@ -43,6 +47,10 @@ pub struct App {
     /// The user wants sound. If it stops, we try again.
     sound_on: bool,
     last_try: Option<Instant>,
+    /// When working sound stopped by itself, if the person does not know it yet.
+    lost: Option<Instant>,
+    /// The glitches that are already in the log, and when we looked.
+    noted: (Option<Instant>, u32, u32),
     /// The microphone we listen to now.
     input: Option<String>,
     /// The output we play to now. Not the chosen one if that is not connected.
@@ -76,6 +84,8 @@ impl App {
             engine: None,
             sound_on: false,
             last_try: None,
+            lost: None,
+            noted: (None, 0, 0),
             input: None,
             used_output: None,
             born: Instant::now(),
@@ -283,7 +293,9 @@ impl App {
             self.stop();
             self.report(tr!("The sound stopped: {}", reason));
             self.last_try = Some(Instant::now());
+            self.lost = Some(Instant::now());
         }
+        self.note_glitches();
         if self.sound_on
             && self.engine.is_none()
             && self.last_try.is_none_or(|t| t.elapsed() > RETRY)
@@ -306,6 +318,38 @@ impl App {
         if self.save_at.is_some_and(|t| Instant::now() >= t) {
             self.save();
         }
+    }
+
+    /// Text for a notification: nobody hears the person, and the window is usually closed.
+    /// Comes once for every loss. A late microphone right after login is not a loss.
+    pub fn sound_lost(&mut self) -> Option<String> {
+        if self.engine.is_some() || !self.sound_on {
+            self.lost = None;
+        }
+        self.lost.take_if(|t| t.elapsed() >= PATIENCE)?;
+        let reason = self.error.as_deref().unwrap_or(tr!("No sound"));
+        Some(tr!(
+            "Reason: {}. The sound will come back by itself.",
+            reason
+        ))
+    }
+
+    fn note_glitches(&mut self) {
+        let Some(engine) = &self.engine else { return };
+        let (when, glitches, mic_gaps) = self.noted;
+        if when.is_some_and(|t| t.elapsed() < GLITCH_NOTE) {
+            return;
+        }
+        let s = engine.stats();
+        if s.glitches > glitches {
+            log::write(&format!(
+                "Glitches: {} more, {} of them lost by the microphone, latency {:.0} ms",
+                s.glitches - glitches,
+                s.mic_gaps.saturating_sub(mic_gaps),
+                s.latency_ms.unwrap_or_default()
+            ));
+        }
+        self.noted = (Some(Instant::now()), s.glitches, s.mic_gaps);
     }
 
     /// There was no cable, or we took the wrong device: check if the right one is here now.
@@ -369,8 +413,9 @@ impl App {
         if let Some(engine) = self.engine.take() {
             let s = engine.stats();
             log::write(&format!(
-                "Sound off: {} glitches, {:.0}% of a core, latency {:.0} ms",
+                "Sound off: {} glitches, {} of them lost by the microphone, {:.0}% of a core, latency {:.0} ms",
                 s.glitches,
+                s.mic_gaps,
                 s.load * 100.0,
                 s.latency_ms.unwrap_or_default()
             ));
@@ -401,6 +446,7 @@ impl App {
         match result {
             Ok(engine) => {
                 self.engine = Some(engine);
+                self.noted = (None, 0, 0);
                 self.sent = self.settings.dsp;
                 let name = |devices: &[DeviceInfo], id: &Option<String>| {
                     let device = devices.iter().find(|d| Some(&d.id) == id.as_ref());
@@ -426,6 +472,25 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lost_sound_is_told_once_and_not_at_once() {
+        let mut app = App::new(false);
+        app.sound_on = true;
+        app.error = Some("the microphone disconnected".into());
+        assert_eq!(app.sound_lost(), None, "a late microphone after login");
+
+        app.lost = Some(Instant::now());
+        assert_eq!(app.sound_lost(), None, "it may come back in a moment");
+        app.lost = Instant::now().checked_sub(PATIENCE);
+        let text = app.sound_lost().expect("must tell");
+        assert!(text.contains("the microphone disconnected"), "{text}");
+        assert_eq!(app.sound_lost(), None, "only once");
+
+        app.lost = Instant::now().checked_sub(PATIENCE);
+        app.sound_on = false;
+        assert_eq!(app.sound_lost(), None, "the person turned it off");
+    }
 
     #[test]
     fn window_edits_are_acknowledged_and_saved_later() {

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.4
+
+- The settings are simpler. Things you rarely need are on the new "Advanced" page: the click guard, the error log and
+  the return of deleted voices.
+- If the microphone disconnects and the sound does not come back in 5 seconds, Windows shows a notification. The error
+  is now in plain words, not a number.
+- The chosen voice has a "⋯" button: rename, copy, delete. The right click still works.
+- The device list updates by itself while the settings are open.
+- The log shows when the sound glitched and whether the microphone caused it.
+
+**По-русски:** настройки стали проще, а редкое переехало на страницу «Дополнительно»: ползунок «Против щелчков»,
+журнал ошибок, возврат удалённых голосов. Если микрофон отключился и звук не вернулся за 5 секунд, Windows покажет
+уведомление, а ошибка написана словами. У выбранного голоса есть кнопка «⋯»: переименовать, сделать копию, удалить.
+Список устройств в настройках обновляется сам. В журнале видно, когда звук прерывался и виноват ли микрофон.
+
 ## 0.1.3
 
 - Voice profiles survive a damaged settings file: it is kept as `gromko-broken.toml`.
