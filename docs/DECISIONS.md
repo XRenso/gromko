@@ -26,8 +26,12 @@ The font is Segoe UI from Windows: the standard one has no arrows.
 
 ## D-04. The queue adjusts its speed
 The clocks of the microphone and the output differ. Without correction the queue runs dry or grows in an hour.
-The reserve is 8 ms. After every glitch it grows by 2 ms (up to 25) until the sound restarts: one click is
-better than a permanent delay for everybody. The virtual output of Steam once glitched at 8 and 3 ms.
+The reserve is 8 ms. After every glitch it grows by 2 ms (up to 25): one click is better than a permanent delay for
+everybody. The virtual output of Steam once glitched at 8 and 3 ms.
+The extra reserve used to stay until the sound restarted, and after a few hours latency was about 20 ms higher.
+Now, if a part of it was not needed for a minute, half of that part goes away. If the queue runs dry again after that,
+the wait doubles, up to 16 minutes, so rare delays do not turn into regular clicks.
+The reserve does not grow when the microphone lost the sound (D-23): it cannot bring that sound back.
 Normal outputs with 10 ms portions always get 7 ms more: without them the test with different clocks catches a
 glitch every few seconds.
 Measured on the cable during a build: one glitch in 15 s at 3 ms, none at 6 and 10 ms.
@@ -182,3 +186,17 @@ The window is usually closed, and a person kept talking without knowing that nob
 by itself and does not come back in 5 s, the tray icon shows one Windows notification. A microphone that is late after
 login does not count: the sound had not worked yet. Windows only gives a number for a lost device, so the program
 says in words what disconnected.
+
+## D-23. A larger microphone buffer
+Windows gave the microphone a buffer of about 20 ms. If our thread woke up later than that, the sound was lost, and
+Windows marked it exactly like a fault of the microphone. Now the buffer is 100 ms. Portions still come every 10 ms, so
+latency is the same. Measured on a USB microphone for 25 s, with the thread stopped once a second:
+
+| Stop | Lost, buffer of 20 ms | Lost, buffer of 100 ms |
+|---|---|---|
+| 30 ms | 0.45 s, 49 gaps | nothing |
+| 60 ms | 1.1 s, 47 gaps | nothing |
+
+A long stop can still be heard if it is longer than the reserve, but then the reserve grows and hides the next one.
+The log also keeps the longest processing of a frame and the longest pause between portions. A long frame means that
+the denoiser is slow, a long pause with short frames means that Windows or a driver woke us up late.

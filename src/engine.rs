@@ -159,6 +159,14 @@ impl Gauge {
     fn peak(&self, v: f32) {
         self.set(v.max(self.get() * 0.9));
     }
+    /// The largest value since the last `take`.
+    /// For positive numbers the bits have the same order as the numbers.
+    fn worst(&self, v: f32) {
+        self.0.fetch_max(v.max(0.0).to_bits(), Relaxed);
+    }
+    fn take(&self) -> f32 {
+        f32::from_bits(self.0.swap(0, Relaxed))
+    }
 }
 
 #[derive(Default)]
@@ -175,6 +183,8 @@ struct Shared {
     glitches: AtomicU32,
     /// How many of them are sound that the microphone lost before we got it.
     mic_gaps: AtomicU32,
+    slowest_ms: Gauge,
+    pause_ms: Gauge,
     failure: Mutex<Option<String>>,
 }
 
@@ -209,6 +219,14 @@ pub struct Stats {
     /// The part of `glitches` that no reserve can fix: the microphone itself lost sound.
     #[serde(default)]
     pub mic_gaps: u32,
+}
+
+/// The worst moments since the last look. They show who was late when the sound breaks.
+pub struct Worst {
+    /// The longest processing of one frame. A frame is 10 ms of sound.
+    pub frame_ms: f32,
+    /// The longest pause between two portions from the microphone, normally about 10 ms.
+    pub pause_ms: f32,
 }
 
 /// Works while it exists: `drop` stops the sound.
@@ -307,6 +325,13 @@ impl Engine {
     /// Why the sound stopped (for example, somebody unplugged the microphone).
     pub fn failure(&self) -> Option<String> {
         self.shared.failure.lock().ok()?.clone()
+    }
+
+    pub fn take_worst(&self) -> Worst {
+        Worst {
+            frame_ms: self.shared.slowest_ms.take(),
+            pause_ms: self.shared.pause_ms.take(),
+        }
     }
 
     pub fn stats(&self) -> Stats {
@@ -426,24 +451,31 @@ impl Worker {
         let peak = |f: &[f32]| f.iter().fold(0.0f32, |m, x| m.max(x.abs()));
         self.shared.peak_in.peak(peak(&before));
         self.shared.peak_out.peak(peak(&self.frame));
+        let spent = started.elapsed();
+        self.shared.slowest_ms.worst(ms(spent));
         self.shared
             .load
-            .smooth(started.elapsed().as_secs_f32() * SAMPLE_RATE as f32 / FRAME as f32);
+            .smooth(spent.as_secs_f32() * SAMPLE_RATE as f32 / FRAME as f32);
     }
 }
 
 fn open_input(device: &Device, mut worker: Worker, shared: &Arc<Shared>) -> Result<cpal::Stream> {
     let supported = device.default_input_config()?;
-    let config = StreamConfig {
-        buffer_size: BufferSize::Default,
-        ..supported.config()
-    };
+    let mut config = supported.config();
+    // By default Windows keeps only about 20 ms, and sound is lost if this thread wakes up late.
+    // A portion still comes every 10 ms, so 100 ms of room adds no latency.
+    config.buffer_size = BufferSize::Fixed(config.sample_rate / 10);
     let channels = usize::from(config.channels);
     let step = config.sample_rate as f32 / SAMPLE_RATE as f32;
     let mut resampler = Resampler::default();
+    let mut last: Option<Instant> = None;
     Ok(device.build_input_stream(
         config,
         move |data: &[f32], info: &cpal::InputCallbackInfo| {
+            let now = Instant::now();
+            if let Some(last) = last.replace(now) {
+                worker.shared.pause_ms.worst(ms(now - last));
+            }
             let t = info.timestamp();
             worker
                 .shared
@@ -492,12 +524,18 @@ struct Feed {
     player: Player,
     channels: usize,
     shared: Arc<Shared>,
+    mic_gaps: u32,
 }
 
 impl Feed {
     fn fill(&mut self, data: &mut [f32], output_ms: f32) {
         let (player, shared) = (&mut self.player, &self.shared);
         shared.output_ms.smooth(output_ms);
+        let gaps = shared.mic_gaps.load(Relaxed);
+        if gaps != self.mic_gaps {
+            self.mic_gaps = gaps;
+            player.microphone_lost_sound();
+        }
         player.begin(data.len() / self.channels);
         shared
             .queue_ms
@@ -526,6 +564,7 @@ fn open_output(
         player: Player::new(rx, buffer_ms, step),
         channels,
         shared: shared.clone(),
+        mic_gaps: 0,
     };
     let id = device.id()?.to_string();
     if let Ok(fast) = FastOutput::open(&id, config.sample_rate, channels) {
@@ -551,6 +590,13 @@ fn ms(d: Duration) -> f32 {
 const GROW: f32 = 0.002 * SAMPLE_RATE as f32;
 const MAX_RESERVE: f32 = 0.025 * SAMPLE_RATE as f32;
 
+/// The extra reserve shrinks if it was not needed for this long. The time doubles, up to the limit,
+/// when the queue runs dry again after that: rare delays need the reserve too.
+const CALM: f32 = 60.0 * SAMPLE_RATE as f32;
+const MAX_CALM: f32 = 16.0 * CALM;
+/// The queue runs dry within this time after the microphone lost sound: a reserve cannot help here.
+const GAP_ECHO: f32 = SAMPLE_RATE as f32;
+
 /// Extra reserve for normal outputs that take 10 ms portions.
 const SLIP: f32 = 0.007 * SAMPLE_RATE as f32;
 
@@ -561,31 +607,94 @@ struct Player {
     resampler: Resampler,
     base_step: f32,
     step: f32,
+    /// What the person chose. `reserve` never falls below it.
+    base: f32,
     reserve: f32,
     target: f32,
     average: f32,
     playing: bool,
+    /// The queue ran dry, and the reserve has not reacted yet.
+    dry: bool,
+    /// Time since the microphone lost sound, in samples.
+    since_gap: f32,
+    /// The shortest queue after a portion, for the last `watched` samples of `calm`.
+    low: f32,
+    watched: f32,
+    calm: f32,
+    shrunk: bool,
     glitches: u32,
 }
 
 impl Player {
     fn new(queue: Consumer<f32>, buffer_ms: f32, base_step: f32) -> Self {
+        let base = buffer_ms.max(0.0) / 1000.0 * SAMPLE_RATE as f32;
         Self {
             queue,
             resampler: Resampler::default(),
             base_step,
             step: base_step,
-            reserve: buffer_ms.max(0.0) / 1000.0 * SAMPLE_RATE as f32,
+            base,
+            reserve: base,
             target: 0.0,
             average: 0.0,
             playing: false,
+            dry: false,
+            since_gap: f32::INFINITY,
+            low: f32::INFINITY,
+            watched: 0.0,
+            calm: CALM,
+            shrunk: false,
             glitches: 0,
         }
+    }
+
+    fn microphone_lost_sound(&mut self) {
+        self.since_gap = 0.0;
+    }
+
+    /// The queue ran dry: keep a larger reserve, if a reserve can help.
+    fn grow(&mut self) {
+        self.forget();
+        if self.since_gap <= GAP_ECHO {
+            return;
+        }
+        self.reserve = (self.reserve + GROW).min(self.reserve.max(MAX_RESERVE));
+        if std::mem::take(&mut self.shrunk) {
+            self.calm = (self.calm * 2.0).min(MAX_CALM);
+        }
+    }
+
+    /// Gives back half of the extra reserve that nobody used. `left`: the queue after a portion.
+    fn shrink(&mut self, left: f32, need: f32) {
+        self.low = self.low.min(left);
+        self.watched += need;
+        if self.watched < self.calm {
+            return;
+        }
+        let extra = (self.low - GROW).min(self.reserve - self.base);
+        if extra > 0.0 {
+            // The last bit goes at once, or it would take forever.
+            self.reserve -= if extra > GROW { extra / 2.0 } else { extra };
+            self.shrunk = true;
+        }
+        self.forget();
+    }
+
+    fn forget(&mut self) {
+        self.low = f32::INFINITY;
+        self.watched = 0.0;
     }
 
     /// Called before each portion of `frames` output samples.
     fn begin(&mut self, frames: usize) {
         let need = frames as f32 * self.base_step;
+        let fill = self.queue.slots() as f32;
+        self.since_gap += need;
+        // Wait for new sound: only then we know if the microphone lost something before it.
+        if self.dry && fill > 0.0 {
+            self.dry = false;
+            self.grow();
+        }
         // Sound arrives in frames and leaves in portions of `need`. Aim for the average length at
         // which exactly the reserve is left before a new frame arrives.
         // If a portion is almost as long as a frame, then with different clocks a frame is late by
@@ -593,7 +702,6 @@ impl Player {
         let slip = if need > 0.8 * FRAME as f32 { SLIP } else { 0.0 };
         self.target = need.max((need + FRAME as f32) / 2.0) + self.reserve + slip;
         let full = need.max(FRAME as f32) + self.reserve + slip;
-        let fill = self.queue.slots() as f32;
 
         if !self.playing {
             if fill < full {
@@ -607,6 +715,8 @@ impl Player {
             self.skip(fill - full);
             self.average = self.target;
             self.glitches += 1;
+        } else {
+            self.shrink(fill - need, need);
         }
         // About one second, whatever the portion size.
         let blend = 0.01 * need / FRAME as f32;
@@ -635,8 +745,7 @@ impl Player {
         });
         if empty {
             self.playing = false;
-            // The reserve was not enough: keep it larger until the sound restarts.
-            self.reserve = (self.reserve + GROW).min(self.reserve.max(MAX_RESERVE));
+            self.dry = true;
             self.glitches += 1;
         }
         y
@@ -751,5 +860,98 @@ mod tests {
         );
         assert!(player.playing);
         assert!(player.average / 48.0 < 35.0);
+    }
+
+    /// Plays `seconds` of sound in portions of 128 samples. `late` gets the number of the frame
+    /// and says how many frames the microphone thread is late, and if they are lost.
+    fn play(
+        player: &mut Player,
+        tx: &mut Producer<f32>,
+        seconds: usize,
+        late: impl Fn(usize) -> Late,
+    ) {
+        let (mut waiting, mut hold, mut due) = (0, 0, 0);
+        for i in 0..seconds * 100 {
+            match late(i) {
+                Late::No => {}
+                Late::By(frames) => hold = frames,
+                Late::Lost(frames) => {
+                    // The next portion comes with a mark from Windows.
+                    due += frames * FRAME;
+                    player.microphone_lost_sound();
+                }
+            }
+            waiting += 1;
+            if hold > 0 {
+                hold -= 1;
+            } else {
+                for _ in 0..std::mem::take(&mut waiting) {
+                    let _ = tx.push_partial_slice(&[0.1; FRAME]);
+                }
+            }
+            due += FRAME;
+            while due >= 128 {
+                due -= 128;
+                player.begin(128);
+                (0..128).for_each(|_| _ = player.next());
+            }
+        }
+    }
+
+    enum Late {
+        No,
+        By(usize),
+        Lost(usize),
+    }
+
+    fn extra_ms(player: &Player) -> f32 {
+        (player.reserve - player.base) / 48.0
+    }
+
+    #[test]
+    fn unused_reserve_goes_away() {
+        let (mut tx, rx) = RingBuffer::new(SAMPLE_RATE as usize);
+        let mut player = Player::new(rx, 3.0, 1.0);
+        play(&mut player, &mut tx, 30, |i| match i % 100 {
+            50 => Late::By(2),
+            _ => Late::No,
+        });
+        let (before, glitches) = (extra_ms(&player), player.glitches);
+        assert!(before > 10.0, "delays need a reserve, now {before} ms");
+        play(&mut player, &mut tx, 900, |_| Late::No);
+        assert!(extra_ms(&player) < 0.1, "left {} ms", extra_ms(&player));
+        assert_eq!(player.glitches, glitches, "shrinking must not be heard");
+        assert!(player.average / 48.0 < 12.0, "{}", player.average / 48.0);
+    }
+
+    #[test]
+    fn needed_reserve_stays() {
+        let (mut tx, rx) = RingBuffer::new(SAMPLE_RATE as usize);
+        let mut player = Player::new(rx, 3.0, 1.0);
+        // A delay once in five minutes: the reserve must learn to wait for the next one.
+        let rare = |i: usize| match i % 30_000 {
+            50 => Late::By(1),
+            _ => Late::No,
+        };
+        play(&mut player, &mut tx, 3 * 3600, rare);
+        let glitches = player.glitches;
+        play(&mut player, &mut tx, 3 * 3600, rare);
+        assert!(
+            player.glitches - glitches <= 4,
+            "{}",
+            player.glitches - glitches
+        );
+    }
+
+    #[test]
+    fn sound_lost_by_microphone_does_not_grow_reserve() {
+        let (mut tx, rx) = RingBuffer::new(SAMPLE_RATE as usize);
+        let mut player = Player::new(rx, 3.0, 1.0);
+        play(&mut player, &mut tx, 60, |i| match i % 300 {
+            299 => Late::Lost(3),
+            _ => Late::No,
+        });
+        assert!(player.glitches >= 19);
+        assert_eq!(extra_ms(&player), 0.0);
     }
 }

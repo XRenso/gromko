@@ -340,13 +340,15 @@ impl App {
         if when.is_some_and(|t| t.elapsed() < GLITCH_NOTE) {
             return;
         }
-        let s = engine.stats();
+        let (s, worst) = (engine.stats(), engine.take_worst());
         if s.glitches > glitches {
             log::write(&format!(
-                "Glitches: {} more, {} of them lost by the microphone, latency {:.0} ms",
+                "Glitches: {} more, {} of them lost by the microphone, latency {:.0} ms, longest frame {:.0} ms, longest pause {:.0} ms",
                 s.glitches - glitches,
                 s.mic_gaps.saturating_sub(mic_gaps),
-                s.latency_ms.unwrap_or_default()
+                s.latency_ms.unwrap_or_default(),
+                worst.frame_ms,
+                worst.pause_ms
             ));
         }
         self.noted = (Some(Instant::now()), s.glitches, s.mic_gaps);
