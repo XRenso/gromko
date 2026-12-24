@@ -45,7 +45,7 @@ const MARGIN: i8 = 16;
 
 /// Icons from the Windows system font.
 mod icon {
-    pub use crate::icon::{EYES_AND_MOUTH as FACE, SLIME as SHAPE};
+    pub use crate::icon::{CROSS, EYES_AND_MOUTH as FACE, SLIME as SHAPE};
     pub const SETTINGS: &str = "\u{E713}";
     pub const BACK: &str = "\u{E72B}";
     pub const HEADPHONES: &str = "\u{E7F6}";
@@ -64,7 +64,7 @@ pub fn run() -> eframe::Result {
             .with_resizable(false)
             .with_maximize_button(false)
             .with_icon(egui::IconData {
-                rgba: crate::icon::draw(ICON, true),
+                rgba: crate::icon::draw(ICON, crate::icon::Look::Awake),
                 width: ICON,
                 height: ICON,
             }),
@@ -254,8 +254,15 @@ impl Window {
         let s = &self.state;
         let stats = s.stats.as_ref();
         let latency = stats.and_then(|s| s.latency_ms);
+        // The person may have muted it on purpose, so this is not an error: calm colours. But the
+        // slime does not sleep either: asleep means "click to turn on".
+        let silent = s.sound_on && latency.is_some() && stats.is_some_and(|s| s.mic_silent);
         let (title, color) = match (s.sound_on, stats, latency) {
             (false, ..) => (tr!("Microphone is off"), CONTROL),
+            _ if silent => (
+                tr!("The microphone is silent"),
+                SLIME.lerp_to_gamma(CONTROL, 0.45),
+            ),
             (_, Some(_), Some(_)) => (tr!("People can hear you"), SLIME),
             (_, Some(_), None) => (tr!("The sound goes nowhere"), SICK),
             _ => (tr!("No sound"), SICK),
@@ -273,7 +280,7 @@ impl Window {
             let hover = if response.hovered() { 0.1 } else { 0.0 };
             let body = CONTROL.lerp_to_gamma(color, awake);
             let body = body.lerp_to_gamma(Color32::WHITE, hover);
-            paint_slime(ui.painter(), rect.center(), body, awake, mouth);
+            paint_slime(ui.painter(), rect.center(), body, awake, mouth, silent);
             if response.has_focus() {
                 let ring = egui::Stroke::new(1.5, TEXT);
                 let around = egui::Rect::from_center_size(rect.center(), SLIME_SIZE);
@@ -288,6 +295,7 @@ impl Window {
                 .clicked();
             ui.label(RichText::new(title).size(18.0));
             let details = match latency {
+                _ if silent => tr!("Check that it is not muted").to_owned(),
                 Some(ms) => tr!("Latency {} ms", format!("{ms:.0}")),
                 // Without a cable the button below matters more than this hint.
                 None if on || no_output => String::new(),
@@ -1297,7 +1305,15 @@ fn icon_button(ui: &mut egui::Ui, icon: &str, name: &str) -> egui::Response {
 const SLIME_SIZE: egui::Vec2 = egui::vec2(105.0, 96.0);
 
 /// The same slime as on the icon. `awake`: 0 sleeps, 1 is awake. `mouth`: how open it is, 0..1.
-fn paint_slime(painter: &egui::Painter, center: egui::Pos2, body: Color32, awake: f32, mouth: f32) {
+/// `silent`: a cross instead of the mouth.
+fn paint_slime(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    body: Color32,
+    awake: f32,
+    mouth: f32,
+    silent: bool,
+) {
     let [left, top, w, h, r] = icon::SHAPE;
     let scale = SLIME_SIZE.x / w;
     let origin = center - egui::vec2(left + w / 2.0, top + h / 2.0) * scale;
@@ -1320,6 +1336,19 @@ fn paint_slime(painter: &egui::Painter, center: egui::Pos2, body: Color32, awake
     let [eye1, eye2, lips] = icon::FACE;
     for eye in [eye1, eye2] {
         draw(squeeze(eye, egui::lerp(3.0..=eye[3], awake), eye[2]), BACK);
+    }
+    if silent {
+        let [x, y, reach, half] = icon::CROSS;
+        let middle = origin + egui::vec2(x, y) * scale;
+        for side in [1.0, -1.0] {
+            let end = egui::vec2(reach, reach * side) * scale;
+            let line = [middle - end, middle + end];
+            painter.line_segment(line, egui::Stroke::new(half * 2.0 * scale, BACK));
+            for end in line {
+                painter.circle_filled(end, half * scale, BACK);
+            }
+        }
+        return;
     }
     let height = egui::lerp(3.0..=15.0, awake * mouth);
     let width = egui::lerp(14.0..=lips[2], awake);
@@ -1837,6 +1866,33 @@ mod tests {
         hands.click("Restore profiles", left);
         assert_eq!(hands.names().len(), all);
         assert!(hands.find("Restore profiles").is_none());
+    }
+
+    #[test]
+    fn silent_microphone_is_not_called_heard() {
+        let mut hands = Hands::new();
+        hands.window.state.sound_on = true;
+        let mut stats = crate::engine::Stats {
+            peak_in: 0.0,
+            peak_out: 0.0,
+            load: 0.0,
+            latency_ms: Some(60.0),
+            latency_parts: [15.0; 4],
+            glitches: 0,
+            mic_gaps: 0,
+            mic_silent: false,
+        };
+        hands.window.state.stats = Some(stats.clone());
+        hands.act(vec![]);
+        assert!(hands.find("People can hear you").is_some());
+        stats.mic_silent = true;
+        hands.window.state.stats = Some(stats);
+        hands.act(vec![]);
+        assert!(hands.find("People can hear you").is_none());
+        assert!(hands.find("The microphone is silent").is_some());
+        hands.window.state.sound_on = false;
+        hands.act(vec![]);
+        assert!(hands.find("Microphone is off").is_some());
     }
 
     #[test]

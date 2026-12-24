@@ -5,7 +5,8 @@
 
 use crate::{
     app::App,
-    autostart, icon,
+    autostart,
+    icon::{self, Look},
     lang::{self, Lang, tr},
     log, profiles,
     protocol::{self, Request, Snapshot},
@@ -20,9 +21,6 @@ use std::{
 use tray_icon::{
     Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
     menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
-};
-use windows::Win32::UI::Shell::{
-    NIF_INFO, NIIF_WARNING, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_ALREADY_EXISTS, GetLastError, WAIT_OBJECT_0},
@@ -101,9 +99,6 @@ pub fn run(start: bool, hidden: bool) -> Result<()> {
             tray = Tray::new(events.clone())?;
         }
         tray.sync(&app);
-        if let Some(text) = app.sound_lost() {
-            tray.notify(tr!("People cannot hear you"), &text);
-        }
         wait_for_messages();
     }
 }
@@ -287,7 +282,8 @@ impl Item {
 struct Tray {
     language: Lang,
     icon: TrayIcon,
-    active: bool,
+    look: Look,
+    tip: String,
     checks: Vec<(Item, CheckMenuItem)>,
     /// The profile list changes at run time, so it lives separately.
     menu: Submenu,
@@ -334,12 +330,13 @@ impl Tray {
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
             .with_tooltip("Gromko")
-            .with_icon(tray_image(false)?)
+            .with_icon(tray_image(Look::Asleep)?)
             .build()?;
         Ok(Self {
             language: lang::current(),
             icon,
-            active: false,
+            look: Look::Asleep,
+            tip: String::new(),
             checks,
             menu: profiles,
             profiles: vec![],
@@ -383,41 +380,17 @@ impl Tray {
                 check.set_checked(checked);
             }
         }
-        if self.active != app.running()
-            && let Ok(image) = tray_image(app.running())
+        let (look, tip) = (app.look(), app.tip());
+        if self.look != look
+            && let Ok(image) = tray_image(look)
         {
-            self.active = app.running();
+            self.look = look;
             let _ = self.icon.set_icon(Some(image));
         }
-    }
-}
-
-impl Tray {
-    /// A Windows notification from our icon. During a full screen game Windows itself keeps it silent.
-    fn notify(&self, title: &str, text: &str) -> bool {
-        let mut data = NOTIFYICONDATAW {
-            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
-            hWnd: windows::Win32::Foundation::HWND(self.icon.window_handle()),
-            uFlags: NIF_INFO,
-            dwInfoFlags: NIIF_WARNING,
-            ..Default::default()
-        };
-        copy_text(&mut data.szInfoTitle, title);
-        copy_text(&mut data.szInfo, text);
-        // The library hides the number of the icon. The window has only one icon, the numbers start
-        // from 1, and a wrong number does nothing.
-        (1..100).any(|id| {
-            data.uID = id;
-            unsafe { Shell_NotifyIconW(NIM_MODIFY, &data).as_bool() }
-        })
-    }
-}
-
-/// Cuts a long text and always leaves a zero at the end.
-fn copy_text(to: &mut [u16], text: &str) {
-    let room = to.len() - 1;
-    for (to, from) in to[..room].iter_mut().zip(text.encode_utf16()) {
-        *to = from;
+        if self.tip != tip {
+            let _ = self.icon.set_tooltip(Some(&tip));
+            self.tip = tip;
+        }
     }
 }
 
@@ -452,9 +425,9 @@ fn claim_single_instance(events: Events) -> Result<bool> {
     Ok(true)
 }
 
-fn tray_image(active: bool) -> Result<Icon> {
+fn tray_image(look: Look) -> Result<Icon> {
     const SIZE: u32 = 32;
-    Ok(Icon::from_rgba(icon::draw(SIZE, active), SIZE, SIZE)?)
+    Ok(Icon::from_rgba(icon::draw(SIZE, look), SIZE, SIZE)?)
 }
 
 #[cfg(test)]
@@ -468,16 +441,6 @@ mod tests {
             assert_eq!(Item::parse(&item.id()), Some(item));
         }
         assert_eq!(Item::parse("Profile(x)"), None);
-    }
-
-    /// Shows a real icon and a real notification: `cargo test notification -- --ignored`.
-    #[test]
-    #[ignore]
-    fn notification_is_shown() {
-        let tray = Tray::new(Events::new().0).unwrap();
-        assert!(tray.notify("Gromko", &"test ".repeat(100)));
-        wait_for_messages();
-        std::thread::sleep(std::time::Duration::from_secs(3));
     }
 
     #[test]

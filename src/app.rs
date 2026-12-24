@@ -5,6 +5,7 @@ use crate::{
     capture::Capture,
     dsp::DspParams,
     engine::{DeviceInfo, Devices, Engine, EngineConfig},
+    icon::Look,
     lang::{self, tr},
     log,
     protocol::{Calibration, Request, Snapshot},
@@ -21,8 +22,6 @@ const RETURN: Duration = Duration::from_secs(10);
 const SETTLE: Duration = Duration::from_secs(90);
 /// Do not write the file on every slider move.
 const SAVE_DELAY: Duration = Duration::from_millis(700);
-/// Tell the person about lost sound after this time: a short break fixes itself.
-const PATIENCE: Duration = Duration::from_secs(5);
 /// How often glitches may go to the log. The times help to find what causes them.
 const GLITCH_NOTE: Duration = Duration::from_secs(60);
 
@@ -47,8 +46,6 @@ pub struct App {
     /// The user wants sound. If it stops, we try again.
     sound_on: bool,
     last_try: Option<Instant>,
-    /// When working sound stopped by itself, if the person does not know it yet.
-    lost: Option<Instant>,
     /// The glitches that are already in the log, and when we looked.
     noted: (Option<Instant>, u32, u32),
     /// The microphone we listen to now.
@@ -84,7 +81,6 @@ impl App {
             engine: None,
             sound_on: false,
             last_try: None,
-            lost: None,
             noted: (None, 0, 0),
             input: None,
             used_output: None,
@@ -111,8 +107,27 @@ impl App {
     }
 
     /// The sound is really running.
-    pub fn running(&self) -> bool {
-        self.engine.is_some()
+    /// How the slime in the tray looks.
+    pub fn look(&self) -> Look {
+        match &self.engine {
+            _ if !self.sound_on => Look::Asleep,
+            Some(e) if !e.has_output() => Look::Sick,
+            Some(e) if e.stats().mic_silent => Look::Silent,
+            Some(_) => Look::Awake,
+            None => Look::Sick,
+        }
+    }
+
+    /// What to read when the mouse points at the slime in the tray.
+    pub fn tip(&self) -> String {
+        let what = match self.look() {
+            Look::Awake | Look::Asleep => return "Gromko".to_owned(),
+            Look::Silent => tr!("The microphone is silent"),
+            Look::Sick if self.engine.is_some() => tr!("The sound goes nowhere"),
+            Look::Sick => self.error.as_deref().unwrap_or(tr!("No sound")),
+        };
+        // Windows has room for 127 characters.
+        format!("Gromko: {what}").chars().take(120).collect()
     }
 
     /// Shows the error in the window and writes it to the log.
@@ -293,7 +308,6 @@ impl App {
             self.stop();
             self.report(tr!("The sound stopped: {}", reason));
             self.last_try = Some(Instant::now());
-            self.lost = Some(Instant::now());
         }
         self.note_glitches();
         if self.sound_on
@@ -318,20 +332,6 @@ impl App {
         if self.save_at.is_some_and(|t| Instant::now() >= t) {
             self.save();
         }
-    }
-
-    /// Text for a notification: nobody hears the person, and the window is usually closed.
-    /// Comes once for every loss. A late microphone right after login is not a loss.
-    pub fn sound_lost(&mut self) -> Option<String> {
-        if self.engine.is_some() || !self.sound_on {
-            self.lost = None;
-        }
-        self.lost.take_if(|t| t.elapsed() >= PATIENCE)?;
-        let reason = self.error.as_deref().unwrap_or(tr!("No sound"));
-        Some(tr!(
-            "Reason: {}. The sound will come back by itself.",
-            reason
-        ))
     }
 
     fn note_glitches(&mut self) {
@@ -476,22 +476,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lost_sound_is_told_once_and_not_at_once() {
+    fn slime_in_the_tray_shows_trouble() {
         let mut app = App::new(false);
+        app.sound_on = false;
+        assert_eq!((app.look(), app.tip()), (Look::Asleep, "Gromko".into()));
         app.sound_on = true;
         app.error = Some("the microphone disconnected".into());
-        assert_eq!(app.sound_lost(), None, "a late microphone after login");
-
-        app.lost = Some(Instant::now());
-        assert_eq!(app.sound_lost(), None, "it may come back in a moment");
-        app.lost = Instant::now().checked_sub(PATIENCE);
-        let text = app.sound_lost().expect("must tell");
-        assert!(text.contains("the microphone disconnected"), "{text}");
-        assert_eq!(app.sound_lost(), None, "only once");
-
-        app.lost = Instant::now().checked_sub(PATIENCE);
-        app.sound_on = false;
-        assert_eq!(app.sound_lost(), None, "the person turned it off");
+        assert_eq!(app.look(), Look::Sick);
+        assert!(app.tip().contains("the microphone disconnected"));
+        app.error = Some("ж".repeat(500));
+        assert!(app.tip().encode_utf16().count() < 128);
     }
 
     #[test]

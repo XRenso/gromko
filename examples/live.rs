@@ -60,13 +60,14 @@ fn main() -> anyhow::Result<()> {
         sleep(Duration::from_secs(3));
         let s = engine.stats();
         println!(
-            "in {:.4} out {:.4} | {:.2}% of a core | latency {:.0?} {:.1?} ms | glitches {} | {:?}",
+            "in {:.4} out {:.4} | {:.2}% of a core | latency {:.0?} {:.1?} ms | glitches {} | silent {} | {:?}",
             s.peak_in,
             s.peak_out,
             s.load * 100.0,
             s.latency_ms,
             s.latency_parts,
             s.glitches,
+            s.mic_silent,
             engine.failure().or(engine.monitor_failure())
         );
     }

@@ -1,5 +1,6 @@
 //! Draws the `gromko.exe` icon and puts it into the program.
 
+#[allow(dead_code)] // the program icon needs only one look
 #[path = "src/icon.rs"]
 mod icon;
 
@@ -40,7 +41,7 @@ fn bitmap(size: u32) -> Vec<u8> {
     for v in [40, size, size * 2, 1 | 32 << 16, 0, 0, 0, 0, 0, 0] {
         data.extend(v.to_le_bytes());
     }
-    let rgba = icon::draw(size, true);
+    let rgba = icon::draw(size, icon::Look::Awake);
     for row in rgba.chunks_exact(size as usize * 4).rev() {
         for p in row.as_chunks::<4>().0 {
             data.extend([p[2], p[1], p[0], p[3]]);

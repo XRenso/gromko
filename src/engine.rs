@@ -185,6 +185,8 @@ struct Shared {
     mic_gaps: AtomicU32,
     slowest_ms: Gauge,
     pause_ms: Gauge,
+    /// How many frames in a row have no sound at all.
+    silent: AtomicU32,
     failure: Mutex<Option<String>>,
 }
 
@@ -219,6 +221,9 @@ pub struct Stats {
     /// The part of `glitches` that no reserve can fix: the microphone itself lost sound.
     #[serde(default)]
     pub mic_gaps: u32,
+    /// Not even noise comes from the microphone: most likely it is muted.
+    #[serde(default)]
+    pub mic_silent: bool,
 }
 
 /// The worst moments since the last look. They show who was late when the sound breaks.
@@ -350,6 +355,7 @@ impl Engine {
             latency_parts: parts,
             glitches: s.glitches.load(Relaxed),
             mic_gaps: s.mic_gaps.load(Relaxed),
+            mic_silent: s.silent.load(Relaxed) >= SILENT_FRAMES,
         }
     }
 }
@@ -390,6 +396,11 @@ fn on_error(side: Side, shared: &Arc<Shared>) -> impl FnMut(cpal::Error) + Send 
         _ => shared.fail(e.to_string()),
     }
 }
+
+/// -100 dB. A working microphone always has some noise, even in a quiet room.
+const SILENCE: f32 = 1e-5;
+/// 5 seconds: some microphones cut out short pauses by themselves.
+const SILENT_FRAMES: u32 = 500;
 
 /// Lives in the microphone thread: collects frames, processes them, passes them on.
 struct Worker {
@@ -449,7 +460,14 @@ impl Worker {
         }
 
         let peak = |f: &[f32]| f.iter().fold(0.0f32, |m, x| m.max(x.abs()));
-        self.shared.peak_in.peak(peak(&before));
+        let loudest = peak(&before);
+        self.shared.peak_in.peak(loudest);
+        // Only this thread writes the counter.
+        let silent = match loudest < SILENCE {
+            true => self.shared.silent.load(Relaxed).saturating_add(1),
+            false => 0,
+        };
+        self.shared.silent.store(silent, Relaxed);
         self.shared.peak_out.peak(peak(&self.frame));
         let spent = started.elapsed();
         self.shared.slowest_ms.worst(ms(spent));

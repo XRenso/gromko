@@ -181,11 +181,11 @@ looked the same there, and nobody could tell them apart.
 - A new setting: first try to do it by itself or with a good default, then "Advanced", and only then the settings.
 - The chosen voice has a "⋯" button with the same menu as the right click. Before, a label had to explain the click.
 
-## D-22. A notification when the sound breaks
-The window is usually closed, and a person kept talking without knowing that nobody hears them. If working sound stops
-by itself and does not come back in 5 s, the tray icon shows one Windows notification. A microphone that is late after
-login does not count: the sound had not worked yet. Windows only gives a number for a lost device, so the program
-says in words what disconnected.
+## D-22. The slime in the tray shows that the sound broke
+The window is usually closed, and a person kept talking without knowing that nobody hears them. In 0.1.4 this was a
+Windows notification after 5 s. It was ugly and distracted from the game, so it is gone.
+Now the slime in the tray turns red, and the reason is shown when the mouse points at it. Windows only gives a number
+for a lost device, so the program says in words what disconnected.
 
 ## D-23. A larger microphone buffer
 Windows gave the microphone a buffer of about 20 ms. If our thread woke up later than that, the sound was lost, and
@@ -200,3 +200,11 @@ latency is the same. Measured on a USB microphone for 25 s, with the thread stop
 A long stop can still be heard if it is longer than the reserve, but then the reserve grows and hides the next one.
 The log also keeps the longest processing of a frame and the longest pause between portions. A long frame means that
 the denoiser is slow, a long pause with short frames means that Windows or a driver woke us up late.
+
+## D-24. A silent microphone is shown quietly
+A muted microphone sends pure zeros, and the window still said "People can hear you". Now after 5 s below -100 dB the
+window says that the microphone is silent. A working microphone always has some noise, so a pause in speech does not
+count.
+The slime gets a cross instead of the mouth, in the window and in the tray, and its green is dimmer. It must not sleep:
+a sleeping slime means "click to turn on", and a click changed nothing that people could see.
+There is no notification and no red colour: people often mute the microphone on purpose.
