@@ -185,6 +185,7 @@ struct Shared {
     mic_gaps: AtomicU32,
     slowest_ms: Gauge,
     pause_ms: Gauge,
+    output_pause_ms: Gauge,
     /// How many frames in a row have no sound at all.
     silent: AtomicU32,
     failure: Mutex<Option<String>>,
@@ -232,6 +233,8 @@ pub struct Worst {
     pub frame_ms: f32,
     /// The longest pause between two portions from the microphone, normally about 10 ms.
     pub pause_ms: f32,
+    /// The same for the output, normally 3-10 ms.
+    pub output_pause_ms: f32,
 }
 
 /// Works while it exists: `drop` stops the sound.
@@ -336,6 +339,7 @@ impl Engine {
         Worst {
             frame_ms: self.shared.slowest_ms.take(),
             pause_ms: self.shared.pause_ms.take(),
+            output_pause_ms: self.shared.output_pause_ms.take(),
         }
     }
 
@@ -543,11 +547,16 @@ struct Feed {
     channels: usize,
     shared: Arc<Shared>,
     mic_gaps: u32,
+    last: Option<Instant>,
 }
 
 impl Feed {
     fn fill(&mut self, data: &mut [f32], output_ms: f32) {
         let (player, shared) = (&mut self.player, &self.shared);
+        let now = Instant::now();
+        if let Some(last) = self.last.replace(now) {
+            shared.output_pause_ms.worst(ms(now - last));
+        }
         shared.output_ms.smooth(output_ms);
         let gaps = shared.mic_gaps.load(Relaxed);
         if gaps != self.mic_gaps {
@@ -583,9 +592,13 @@ fn open_output(
         channels,
         shared: shared.clone(),
         mic_gaps: 0,
+        last: None,
     };
     let id = device.id()?.to_string();
-    if let Ok(fast) = FastOutput::open(&id, config.sample_rate, channels) {
+    // Discord adds everything that programs play to a screen share, even what goes to the cable, and
+    // friends hear the voice twice. Real speakers and headphones must stay open for other programs.
+    let own = info(device).is_some_and(|d| d.name.contains("VB-Audio"));
+    if let Ok(fast) = FastOutput::open(&id, config.sample_rate, channels, own) {
         return Ok((Output::Fast(fast, Some(feed)), tx));
     }
     let stream = device.build_output_stream(

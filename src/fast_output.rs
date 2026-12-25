@@ -16,11 +16,12 @@ use windows::{
         Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0},
         Media::{
             Audio::{
-                AUDCLNT_E_DEVICE_INVALIDATED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, IAudioClient3,
+                AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_E_DEVICE_INVALIDATED,
+                AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, IAudioClient3,
                 IAudioClock, IAudioRenderClient, IMMDeviceEnumerator, MMDeviceEnumerator,
-                WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
+                WAVEFORMATEX, WAVEFORMATEXTENSIBLE, WAVEFORMATEXTENSIBLE_0,
             },
-            KernelStreaming::WAVE_FORMAT_EXTENSIBLE,
+            KernelStreaming::{KSDATAFORMAT_SUBTYPE_PCM, WAVE_FORMAT_EXTENSIBLE},
             Multimedia::{KSDATAFORMAT_SUBTYPE_IEEE_FLOAT, WAVE_FORMAT_IEEE_FLOAT},
         },
         System::{
@@ -35,6 +36,10 @@ use windows::{
 
 /// The period we ask for, in seconds. The device may only give a longer one.
 const PERIOD: f32 = 0.0027;
+/// The period when the output is only ours, in seconds. There are two such buffers.
+const OWN_PERIOD: f32 = 0.005;
+/// 24-bit sound without padding: the only precise format of VB-CABLE in this mode.
+const BYTES: usize = 3;
 
 /// Fills a portion of sound. The second argument: in how many ms it will play.
 pub type Fill = Box<dyn FnMut(&mut [f32], f32) + Send>;
@@ -49,20 +54,25 @@ pub struct FastOutput {
 
 impl FastOutput {
     /// An error means that the device cannot do this: use the normal output then.
-    pub fn open(id: &str, sample_rate: u32, channels: usize) -> Result<Self> {
+    /// `own`: try to take the device only for us. Other programs cannot play to it then, and
+    /// programs that record the sound of the computer do not hear us.
+    pub fn open(id: &str, sample_rate: u32, channels: usize, own: bool) -> Result<Self> {
         let id = id.strip_prefix("wasapi:").unwrap_or(id).to_owned();
         let stop = Arc::new(AtomicBool::new(false));
         let (start, started) = channel();
         let (report, ready) = channel();
         let flag = stop.clone();
         // Windows objects live and die in one thread.
-        let thread = std::thread::spawn(move || match Client::open(&id, sample_rate, channels) {
-            Ok(client) => {
-                let _ = report.send(Ok(()));
-                client.serve(&started, &flag);
-            }
-            Err(e) => _ = report.send(Err(e)),
-        });
+        let thread =
+            std::thread::spawn(
+                move || match Client::open(&id, sample_rate, channels, own) {
+                    Ok(client) => {
+                        let _ = report.send(Ok(()));
+                        client.serve(&started, &flag);
+                    }
+                    Err(e) => _ = report.send(Err(e)),
+                },
+            );
         ready.recv().context("the output thread did not start")??;
         Ok(Self {
             start: Some(start),
@@ -98,17 +108,25 @@ struct Client {
     size: u32,
     /// The latency of Windows itself after the buffer.
     system_ms: f32,
+    /// Nobody else can play to this device. Windows wants a whole buffer every time then.
+    own: bool,
 }
 
 impl Client {
-    fn open(id: &str, sample_rate: u32, channels: usize) -> Result<Self> {
+    fn open(id: &str, sample_rate: u32, channels: usize, own: bool) -> Result<Self> {
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
             let devices: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-            let client: IAudioClient3 = devices
-                .GetDevice(&HSTRING::from(id))?
-                .Activate(CLSCTX_ALL, None)?;
+            let device = devices.GetDevice(&HSTRING::from(id))?;
+            // The device is busy, or the person forbade this mode in Windows: share it then.
+            if own
+                && let Ok(client) = device.Activate(CLSCTX_ALL, None)
+                && let Ok(ready) = Self::init_own(client, sample_rate, channels)
+            {
+                return Ok(ready);
+            }
+            let client: IAudioClient3 = device.Activate(CLSCTX_ALL, None)?;
             let format = client.GetMixFormat()?;
             let opened = Self::init(client, format, sample_rate, channels);
             CoTaskMemFree(Some(format.cast()));
@@ -141,20 +159,67 @@ impl Client {
                 format,
                 None,
             )?;
-            let event = CreateEventW(None, false, false, None)?;
-            let mut ready = Self {
+            let mut ready = Self::ready(client, sample_rate, channels, false)?;
+            // There is no point in keeping more than two periods in the buffer.
+            ready.size = ready.size.min(period * 2);
+            Ok(ready)
+        }
+    }
+
+    unsafe fn init_own(client: IAudioClient3, sample_rate: u32, channels: usize) -> Result<Self> {
+        unsafe {
+            let frame = channels * BYTES;
+            let format = WAVEFORMATEXTENSIBLE {
+                Format: WAVEFORMATEX {
+                    wFormatTag: WAVE_FORMAT_EXTENSIBLE as u16,
+                    nChannels: channels as u16,
+                    nSamplesPerSec: sample_rate,
+                    nAvgBytesPerSec: sample_rate * frame as u32,
+                    nBlockAlign: frame as u16,
+                    wBitsPerSample: 8 * BYTES as u16,
+                    cbSize: (size_of::<WAVEFORMATEXTENSIBLE>() - size_of::<WAVEFORMATEX>()) as u16,
+                },
+                Samples: WAVEFORMATEXTENSIBLE_0 {
+                    wValidBitsPerSample: 8 * BYTES as u16,
+                },
+                dwChannelMask: (1 << channels) - 1,
+                SubFormat: KSDATAFORMAT_SUBTYPE_PCM,
+            };
+            let mut min = 0;
+            client.GetDevicePeriod(None, Some(&mut min))?;
+            // Windows counts time here in steps of 100 ns.
+            let period = min.max((OWN_PERIOD * 1e7) as i64);
+            client.Initialize(
+                AUDCLNT_SHAREMODE_EXCLUSIVE,
+                AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                period,
+                period,
+                (&raw const format).cast(),
+                None,
+            )?;
+            Self::ready(client, sample_rate, channels, true)
+        }
+    }
+
+    unsafe fn ready(
+        client: IAudioClient3,
+        sample_rate: u32,
+        channels: usize,
+        own: bool,
+    ) -> Result<Self> {
+        unsafe {
+            let ready = Self {
                 render: client.GetService()?,
                 clock: client.GetService()?,
                 size: client.GetBufferSize()?,
                 system_ms: client.GetStreamLatency()? as f32 / 10_000.0,
+                event: CreateEventW(None, false, false, None)?,
                 client,
-                event,
                 channels,
                 sample_rate,
+                own,
             };
-            ready.client.SetEventHandle(event)?;
-            // There is no point in keeping more than two periods in the buffer.
-            ready.size = ready.size.min(period * 2);
+            ready.client.SetEventHandle(ready.event)?;
             Ok(ready)
         }
     }
@@ -180,12 +245,23 @@ impl Client {
         unsafe {
             let frequency = self.clock.GetFrequency()? as f64;
             let mut written = 0u64;
+            let mut sound = vec![0.0; self.size as usize * self.channels];
+            if self.own {
+                // The first buffer must be there before the start.
+                self.render.GetBuffer(self.size)?;
+                self.render
+                    .ReleaseBuffer(self.size, AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)?;
+                written += u64::from(self.size);
+            }
             self.client.Start()?;
             while !stop.load(Relaxed) {
                 if WaitForSingleObject(self.event, 1000) != WAIT_OBJECT_0 {
                     return Err(anyhow!(tr!("the output does not respond")));
                 }
-                let free = self.size.saturating_sub(self.client.GetCurrentPadding()?);
+                let free = match self.own {
+                    true => self.size,
+                    false => self.size.saturating_sub(self.client.GetCurrentPadding()?),
+                };
                 if free == 0 {
                     continue;
                 }
@@ -193,12 +269,18 @@ impl Client {
                 self.clock.GetPosition(&mut position, None)?;
                 let ahead =
                     written as f64 / f64::from(self.sample_rate) - position as f64 / frequency;
+                let sound = &mut sound[..free as usize * self.channels];
+                fill(sound, ahead.max(0.0) as f32 * 1000.0 + self.system_ms);
                 let data = self.render.GetBuffer(free)?;
-                let data = std::slice::from_raw_parts_mut(
-                    data.cast::<f32>(),
-                    free as usize * self.channels,
-                );
-                fill(data, ahead.max(0.0) as f32 * 1000.0 + self.system_ms);
+                if self.own {
+                    let data = std::slice::from_raw_parts_mut(data, sound.len() * BYTES);
+                    for (bytes, x) in data.as_chunks_mut().0.iter_mut().zip(sound) {
+                        *bytes = to_24_bits(*x);
+                    }
+                } else {
+                    data.cast::<f32>()
+                        .copy_from_nonoverlapping(sound.as_ptr(), sound.len());
+                }
                 self.render.ReleaseBuffer(free, 0)?;
                 written += u64::from(free);
             }
@@ -216,6 +298,12 @@ impl Drop for Client {
     }
 }
 
+fn to_24_bits(x: f32) -> [u8; BYTES] {
+    const MAX: f32 = 8_388_607.0;
+    let [a, b, c, _] = ((x * MAX).round().clamp(-MAX, MAX) as i32).to_le_bytes();
+    [a, b, c]
+}
+
 unsafe fn is_float(format: *const WAVEFORMATEX) -> bool {
     unsafe {
         let tag = u32::from((*format).wFormatTag);
@@ -224,5 +312,24 @@ unsafe fn is_float(format: *const WAVEFORMATEX) -> bool {
             return sub == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
         }
         tag == WAVE_FORMAT_IEEE_FLOAT && (*format).wBitsPerSample == 32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packs_24_bits() {
+        let back = |x| {
+            let [a, b, c] = to_24_bits(x);
+            i32::from_le_bytes([0, a, b, c]) >> 8
+        };
+        assert_eq!(back(0.0), 0);
+        assert_eq!(back(1.0), 8_388_607);
+        assert_eq!(back(-1.0), -8_388_607);
+        assert_eq!(back(2.0), 8_388_607, "loud sound must not wrap around");
+        assert_eq!(back(-0.5), -4_194_304);
+        assert_eq!(back(f32::NAN), 0);
     }
 }

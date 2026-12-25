@@ -213,3 +213,21 @@ count.
 The slime gets a cross instead of the mouth, in the window and in the tray, and its green is dimmer. It must not sleep:
 a sleeping slime means "click to turn on", and a click changed nothing that people could see.
 There is no notification and no red colour: people often mute the microphone on purpose.
+
+## D-25. The cable belongs only to Gromko
+When a person shared the whole screen in Discord, friends heard the voice twice. A capture of "all sound except one
+program" also takes what goes to the cable, although nobody listens to it.
+Now Gromko opens VB-CABLE in the exclusive mode of Windows. Measured with a quiet tone and a process loopback capture:
+
+| Output | Capture hears | CABLE Output hears | Output latency |
+|---|---|---|---|
+| Shared, 3 ms | the whole tone | the whole tone | ~11 ms |
+| Shared, 10 ms, hidden with the flag `0x01000000` | nothing | the whole tone | 20-30 ms more, an estimate |
+| Exclusive, 5 ms | nothing | the whole tone | ~10 ms |
+
+The short shared mode refuses the flag (`0x88890021`), and the flag is not in the Windows headers.
+The price: other programs cannot play into the cable while Gromko works. If the exclusive mode is not possible, the
+short shared mode works as before. Other outputs are never exclusive: that would silence everything else in them.
+The cable accepts only 24-bit packed and 16-bit sound here, so we convert to 24 bits.
+The log now also has the longest pause of the output and says if the microphone is silent: glitches during silence
+are not heard by anybody.
